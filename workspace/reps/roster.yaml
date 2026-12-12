@@ -1,0 +1,16 @@
+managers:
+  - slug: jordan_pm
+    name: Jordan Lee
+    slack_user_id: U09999999
+
+reps:
+  - slug: alex_rivera
+    name: Alex Rivera
+    email: alex@company.com
+    close_user_id: user_abc123
+    slack_user_id: U01234567
+    timezone: America/New_York
+    eod_hour_local: 17
+    voice_file: reps/alex_rivera/voice.md
+    pilot_draft_only: true
+    active: true

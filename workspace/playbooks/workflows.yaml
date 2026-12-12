@@ -1,0 +1,48 @@
+post_call:
+  fathom_grace_minutes: 25
+  meeting_poll_interval_seconds: 120
+  prompt_expiry_hours: 12
+
+no_show:
+  # Always preserves real Close Opportunity stage and writes bucket + date fields.
+  buckets:
+    booked_warmup:
+      code: booked_followup_warmup
+      # Sends tailored Resource Matrix touches before a scheduled follow-up call
+      touch_offsets_hours_before_call: [48, 4]
+    ten_day:
+      code: 10_day_future_close
+      duration_days: 10
+      touch_offsets_days: [0, 3, 7]
+    one_month:
+      code: 1_month_close
+      duration_days: 30
+      touch_offsets_days: [0, 10, 21]
+    three_month:
+      code: 3_month_close
+      duration_days: 90
+      touch_offsets_days: [0, 3, 6, 12, 21, 35, 55, 75]
+
+deposit:
+  create_next_day_onboarding_task: true
+  onboarding_task_text: "Call prospect about onboarding"
+  remind_closer_in_slack: true
+
+close_custom_fields:
+  follow_up_bucket: cf_follow_up_bucket
+  follow_up_date: cf_follow_up_date
+  no_show_count: cf_no_show_count
+
+close_opportunity_statuses:
+  # Close status IDs (stat_...) set when a manager approves the event.
+  deposit: stat_deposit
+  closed_won: stat_won
+
+close_custom_activity_types:
+  strategy_call: actitype_strategy
+  no_show: actitype_noshow
+  cancellation: actitype_cancel
+  deposit: actitype_deposit
+
+reporting:
+  ceo_brief_hour_utc: 23

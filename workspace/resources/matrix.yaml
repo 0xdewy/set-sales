@@ -1,0 +1,17 @@
+resources:
+  - id: res_roi_calc
+    title: "3-Minute ROI Breakdown (Loom)"
+    url: "https://loom.com/share/example-roi"
+    format: video
+    pain_tags: ["price", "budget", "roi", "justification"]
+    goal_tags: ["scale_revenue", "predictable_pipeline"]
+    stage_fit: ["strategy_call", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Shows exact payback period in under 60 days."
+  - id: res_case_agency
+    title: "How Apex Scaled to $120k/mo"
+    url: "https://company.com/cases/apex"
+    format: case_study
+    pain_tags: ["lead_quality", "inconsistent_closing", "founder_led_sales"]
+    goal_tags: ["delegate_sales", "higher_show_rate"]
+    stage_fit: ["10_day_future_close", "1_month_close"]
+    pitch_angle: "Direct parallel for teams moving off founder-only closing."

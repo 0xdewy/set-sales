@@ -1,0 +1,19 @@
+version: "2026-01"
+currency: USD
+rules:
+  deposit:
+    rate_percent: 5.0
+    payout_status: pending_full_close
+  closed_won:
+    tiers:
+      - min_cents: 0
+        max_cents: 500000        # $5,000
+        rate_percent: 10.0
+      - min_cents: 500001
+        max_cents: 1500000       # $15,000
+        rate_percent: 12.0
+      - min_cents: 1500001
+        max_cents: null
+        rate_percent: 15.0
+    setter_split_percent: 2.0    # Deducted or additive per company policy
+    split_mode: additive
