@@ -1,0 +1,26 @@
+{
+  "call_id": "sample_won_20k",
+  "rep": "Alex Rivera",
+  "prospect": "Marcus Vance (Austin, TX)",
+  "outcome": "won",
+  "price": 22500,
+  "tier": "Gold Flagship (DE)",
+  "transcript": [
+    {"speaker": "Rep", "text": "Hey Marcus, thanks for making time. My goal today is simple: map where you are, see if our program is actually the right lever, and if it's not I'll tell you straight. Sound fair?"},
+    {"speaker": "Prospect", "text": "Yeah, appreciate the no-BS approach. I hate high-pressure sales calls."},
+    {"speaker": "Rep", "text": "Same here. Walk me through where you're at right now and what made you look at transitioning now instead of six months ago."},
+    {"speaker": "Prospect", "text": "I'm a Technical Support Lead in Austin making $98k. I've been trying to move into Solutions Architecture or AI engineering for about eight months on my own using YouTube and docs, and I haven't landed a single final-round interview."},
+    {"speaker": "Rep", "text": "Eight months of nights and weekends with zero final rounds is brutal. When you apply, where are you getting filtered out—resume screen, technical screen, or system design?"},
+    {"speaker": "Prospect", "text": "Mostly resume screen and the first tech screen. They say I don't have production architecture experience."},
+    {"speaker": "Rep", "text": "Got it. If you stay in support another 12 months while self-studying, what does that actually cost you?"},
+    {"speaker": "Prospect", "text": "Probably $50k to $60k in comp difference, plus I'm already burned out."},
+    {"speaker": "Rep", "text": "Makes sense. Before we talk options, how many realistic hours a week do you have, and is anyone else involved in a $12k to $50k decision?"},
+    {"speaker": "Prospect", "text": "It's just me, and I can commit 12 hours a week. I've got $18k liquid and good credit, though honestly part of me still thinks I should be able to learn this free."},
+    {"speaker": "Rep", "text": "You totally can learn the concepts free—information isn't your bottleneck. Your bottleneck is eight months without senior architecture review, production portfolio proof, or mock screens. At $50k a year in lost comp, another six months of DIY costs $25k anyway."},
+    {"speaker": "Prospect", "text": "Fair point. I hadn't looked at the six-month lag that way. So what's the difference between Emerald at $12k and Gold at $22.5k?"},
+    {"speaker": "Rep", "text": "I'd skip $12k Emerald for you because Emerald is training only with no Job Apply—you already know how to self-study. Gold Flagship at $22.5k gives you unlimited 1:1 SME reviews, Job Apply, and our 20-interview money-back guarantee over 6 months."},
+    {"speaker": "Prospect", "text": "That actually maps directly to where I'm getting rejected. Can I do $5k down and finance the rest over 12 months?"},
+    {"speaker": "Rep", "text": "Yes, $5k down and $1,250 a month keeps your cash cushion intact. Ready to lock your onboarding slot for Monday?"},
+    {"speaker": "Prospect", "text": "Let's do it. Send over the agreement."}
+  ]
+}

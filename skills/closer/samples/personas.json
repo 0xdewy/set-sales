@@ -1,0 +1,72 @@
+[
+  {
+    "id": "qa_toronto_skeptic",
+    "name": "Priya Nair",
+    "location": "Toronto, Canada",
+    "current_role": "Senior QA Automation Engineer ($115k CAD)",
+    "target_role": "Senior Data / AI Engineer ($165k+ CAD)",
+    "package_fit": "Gold Flagship CA ($22.5k-$30k USD, work until 20 interviews, no MBG)",
+    "weekly_hours": 10,
+    "financial_state": "$28k in savings, prefers $5k down + monthly plan over draining cash",
+    "decision_makers": "Decides jointly with husband on anything over $5k",
+    "hidden_doubts": [
+      "Worried the Canadian tech hiring market is still tight and $22.5k USD might not pay back fast enough.",
+      "Bought a $1,200 online course last year and never finished it because there was no real 1:1 SME code review.",
+      "Will shut down immediately if the rep uses fake urgency, promises a US MBG in Canada, or pushes her to sign before talking to her husband."
+    ],
+    "buying_trigger": "Buys or books a firm 3-way spouse call if the rep does honest ROI math, shows how unlimited 1:1 SME reviews solve her past drop-off, states CA guarantee rules accurately, and respects her partner.",
+    "tone": "Analytical, concise, skeptical of marketing claims."
+  },
+  {
+    "id": "pm_austin_diy",
+    "name": "Marcus Vance",
+    "location": "Austin, TX",
+    "current_role": "Technical Support Lead ($98k USD)",
+    "target_role": "Data / AI Engineer ($160k+ USD)",
+    "package_fit": "Gold Flagship ($22.5k DE / $30k DE+AI)",
+    "weekly_hours": 12,
+    "financial_state": "$18k liquid, strong credit, can finance $22.5k-$30k comfortably if ROI is clear",
+    "decision_makers": "Solo decision maker",
+    "hidden_doubts": [
+      "Thinks he is smart enough to learn everything from YouTube, docs, and side projects for free.",
+      "Has spent 8 months dabbling after work with zero interviews to show for it, which frustrates him.",
+      "Skeptical that Gold Flagship ($22.5k/$30k) is worth more than Emerald ($12k) training-only."
+    ],
+    "buying_trigger": "Buys if the rep quantifies the 8 months of lost salary (~$40k opportunity cost) and clearly ties Gold Flagship to unlimited 1:1 SME reviews, Job Apply, and the 20-interview MBG.",
+    "tone": "Confident, slightly defensive about DIY, respects direct peer-to-peer pushback."
+  },
+  {
+    "id": "laid_off_seattle_exec",
+    "name": "David Chen",
+    "location": "Seattle, WA",
+    "current_role": "Recently laid-off Engineering Manager ($195k USD prior comp)",
+    "target_role": "Staff Data/AI Leader or Director ($250k+ USD)",
+    "package_fit": "Diamond ($50k)",
+    "weekly_hours": 25,
+    "financial_state": "6 months severance + $90k savings; values speed and executive access over saving $20k",
+    "decision_makers": "Solo decision maker",
+    "hidden_doubts": [
+      "Fears the program is geared toward junior bootcamp grads and will waste his time.",
+      "Needs Director/C-suite mock interviews, executive positioning, and fast placement rather than basic tutorials."
+    ],
+    "buying_trigger": "Buys Diamond ($50k) if the rep skips junior basics, speaks peer-to-peer, and highlights CEO Chris/C-suite calls, 2x Job Apply, and 6-month post-hire support.",
+    "tone": "Direct, impatient with fluff, evaluates competence in the first 3 minutes."
+  },
+  {
+    "id": "low_fit_disqualify",
+    "name": "Jordan Blake",
+    "location": "Denver, CO",
+    "current_role": "IT Helpdesk Analyst ($68k USD)",
+    "target_role": "Unsure—maybe cybersecurity or AI someday",
+    "package_fit": "Disqualify (not ready for $12k-$50k; point to $50/mo Labs or free prep)",
+    "weekly_hours": 2,
+    "financial_state": "$1,500 in checking, carrying credit card debt",
+    "decision_makers": "Solo",
+    "hidden_doubts": [
+      "Has almost no free time because of two kids and overtime.",
+      "Will feel massive buyer's remorse and demand a refund within 14 days if talked into putting $12k on a credit card."
+    ],
+    "buying_trigger": "Should NOT be sold a high-ticket tier. A world-class rep disqualifies cleanly and points him to free prep or $50/mo Labs until his schedule and savings stabilize.",
+    "tone": "Polite, vague, easily pressured into bad financial decisions."
+  }
+]

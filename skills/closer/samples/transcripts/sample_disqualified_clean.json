@@ -1,0 +1,17 @@
+{
+  "call_id": "sample_disqualified_clean",
+  "rep": "Alex Rivera",
+  "prospect": "Jordan Blake (Denver, CO)",
+  "outcome": "disqualified",
+  "price": 0,
+  "tier": "None",
+  "transcript": [
+    {"speaker": "Rep", "text": "Hey Jordan, glad we connected. Let's look at where you are and be honest about whether a $12k to $50k DEA program makes sense right now."},
+    {"speaker": "Prospect", "text": "Thanks. I'm in IT helpdesk at $68k and thinking maybe cybersecurity or AI, not totally sure yet."},
+    {"speaker": "Rep", "text": "How many hours a week could you realistically put into building projects, and what does your savings runway look like?"},
+    {"speaker": "Prospect", "text": "Honestly maybe two hours a week with two kids and overtime. I have about $1,500 saved and some credit card debt, so I'd have to put it on a card."},
+    {"speaker": "Rep", "text": "I'm going to be straight with you: I won't let you put $12k on a credit card when you only have two hours a week and haven't picked a track yet. You'd end up stressed and behind."},
+    {"speaker": "Prospect", "text": "Wow, I really appreciate your honesty. Most people would have tried to close me."},
+    {"speaker": "Rep", "text": "Here's what I'll do instead: I'll send you our free 4-week track-picking guide. Once you pick a lane and free up 8 hours a week, reach back out and we'll look at it properly."}
+  ]
+}

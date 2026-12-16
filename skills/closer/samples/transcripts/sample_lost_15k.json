@@ -1,0 +1,19 @@
+{
+  "call_id": "sample_lost_15k",
+  "rep": "Sam Carter",
+  "prospect": "Priya Nair (Toronto, Canada)",
+  "outcome": "lost",
+  "price": 22500,
+  "tier": "Gold Flagship CA",
+  "transcript": [
+    {"speaker": "Rep", "text": "Hey Priya! Super excited to chat. Today is going to change your career. Tell me quickly what you do right now."},
+    {"speaker": "Prospect", "text": "I'm a senior QA automation engineer in Toronto, making about $115k CAD. Exploring a move to backend engineering."},
+    {"speaker": "Rep", "text": "Awesome! You're a perfect fit. Let me walk you through Gold Flagship—we have a 1-year portal, 24/7 Slack, weekly Q&A, resume templates, LinkedIn optimization, Job Apply, and unlimited 1:1 SMEs. People land $180k jobs all the time!"},
+    {"speaker": "Prospect", "text": "Hold on, you haven't even asked what I've tried or what my timeline is. The Toronto market is pretty tight right now."},
+    {"speaker": "Rep", "text": "Totally, the market is competitive, which is why you need this now. Gold Flagship is $22,500 USD, but if you enroll on this call today I can take $2,000 off as a fast-action bonus."},
+    {"speaker": "Prospect", "text": "Wait, $22,500 USD is over $30,000 CAD. I don't make decisions that size without talking to my husband, and I bought a course last year that I never finished."},
+    {"speaker": "Rep", "text": "I hear you, but top performers make decisions on the spot. If your husband wants you to be happy, won't he support you investing in yourself today?"},
+    {"speaker": "Prospect", "text": "No, that's not how we handle finances, and the fast-action discount feels pushy. Just email me the syllabus and I'll think about it."},
+    {"speaker": "Rep", "text": "Sure, I'll send the link. Hope to hear from you!"}
+  ]
+}
