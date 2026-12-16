@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from slack_bolt.async_app import AsyncApp
 
-    from sales_ai.db.models import ApprovalItem
-    from sales_ai.deps import Deps
+    from set_sails.db.models import ApprovalItem
+    from set_sails.deps import Deps
 
 OUTCOMES = {"no_show": "No-Show", "cancelled": "Cancelled", "rescheduled": "Rescheduled",
             "happened": "Happened (No Fathom)"}
@@ -163,8 +163,8 @@ def parse_deal_command(text: str) -> dict:
 
 
 def register_handlers(app: AsyncApp, deps: Deps) -> None:
-    from sales_ai.approvals import queue
-    from sales_ai.workflows import post_call, reporting, revenue
+    from set_sails.approvals import queue
+    from set_sails.workflows import post_call, reporting, revenue
 
     async def _decide(fn, body, client, *args):
         try:

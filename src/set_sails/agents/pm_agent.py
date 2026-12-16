@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from sales_ai.deps import Deps
+from set_sails.deps import Deps
 
 BRIEF_SYSTEM = """You are the sales PM writing the CEO's daily brief for Slack.
 Use only the data given. Be concise. Use these sections in order:

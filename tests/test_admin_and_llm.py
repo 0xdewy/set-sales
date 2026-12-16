@@ -6,9 +6,9 @@ import base64
 
 from fastapi.testclient import TestClient
 
-from sales_ai.config import Settings
-from sales_ai.integrations.llm_client import OpenAILLMClient, make_llm_client
-from sales_ai.main import create_app
+from set_sails.config import Settings
+from set_sails.integrations.llm_client import OpenAILLMClient, make_llm_client
+from set_sails.main import create_app
 
 
 def _basic(password: str) -> dict[str, str]:
@@ -95,8 +95,8 @@ def test_webhook_verifiers_reject_empty_secrets():
     import hmac
     import time
 
-    from sales_ai.integrations.close_client import verify_close_webhook
-    from sales_ai.integrations.fathom_client import verify_fathom_webhook
+    from set_sails.integrations.close_client import verify_close_webhook
+    from set_sails.integrations.fathom_client import verify_fathom_webhook
 
     raw = b'{"ok":true}'
     ts = str(int(time.time()))
@@ -111,7 +111,7 @@ def test_webhook_verifiers_reject_empty_secrets():
 
 
 def test_env_store_strips_newlines(tmp_path):
-    from sales_ai.env_store import update_env
+    from set_sails.env_store import update_env
 
     p = tmp_path / ".env"
     p.write_text("# comment\nFOO=bar\n")
@@ -120,9 +120,9 @@ def test_env_store_strips_newlines(tmp_path):
 
 
 async def test_queue_and_reporting_safe_without_slack(deps):
-    from sales_ai.approvals import queue
-    from sales_ai.db.models import ScheduledJob, utcnow
-    from sales_ai.workflows.reporting import run_ceo_brief
+    from set_sails.approvals import queue
+    from set_sails.db.models import ScheduledJob, utcnow
+    from set_sails.workflows.reporting import run_ceo_brief
 
     deps.settings.slack_bot_token = ""
     item = await queue.enqueue(
@@ -140,8 +140,8 @@ async def test_queue_and_reporting_safe_without_slack(deps):
 async def test_admin_login_cookie_csrf_and_rate_limit(deps):
     import httpx
 
-    from sales_ai import admin
-    from sales_ai.main import create_app
+    from set_sails import admin
+    from set_sails.main import create_app
 
     admin._AUTH_FAILURES.clear()
     deps.settings.admin_password = "super-secret-password"
@@ -165,7 +165,7 @@ async def test_admin_login_cookie_csrf_and_rate_limit(deps):
                              headers={"Origin": "https://sales.dewy.ch"})
             assert r.status_code == 303 and r.headers["location"] == "/admin"
             cookie_hdr = r.headers.get("set-cookie", "").lower()
-            assert "sales_ai_session=" in cookie_hdr and "httponly" in cookie_hdr and "samesite=lax" in cookie_hdr and "secure" in cookie_hdr
+            assert "set_sails_session=" in cookie_hdr and "httponly" in cookie_hdr and "samesite=lax" in cookie_hdr and "secure" in cookie_hdr
 
             # Authenticated via cookie
             assert (await c.get("/admin")).status_code == 200
@@ -194,7 +194,7 @@ async def test_admin_login_cookie_csrf_and_rate_limit(deps):
 async def test_admin_sample_call_sends_slack_card_and_requires_signing_secret(deps):
     import httpx
 
-    from sales_ai.main import create_app
+    from set_sails.main import create_app
 
     deps.settings.admin_password = "pw"
     deps.settings.slack_bot_token = "xoxb-real-token"
@@ -211,3 +211,70 @@ async def test_admin_sample_call_sends_slack_card_and_requires_signing_secret(de
             assert r.status_code == 200 and "Sent approval card to Slack DM" in r.text
             assert len(deps.slack.posted) == 1
             assert deps.slack.posted[0]["channel"] == deps.ws.roster.rep("alex_rivera").slack_user_id
+
+
+async def test_admin_proxy_signin_next_redirect_and_setup_links(deps, monkeypatch, tmp_path):
+    import httpx
+
+    from set_sails import admin
+    from set_sails.main import create_app
+
+    admin._AUTH_FAILURES.clear()
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(admin, "update_env", lambda u: __import__("set_sails.env_store", fromlist=["update_env"]).update_env(u, path=env_file))
+
+    deps.settings.admin_password = "pw123"
+    app = create_app(deps=deps, run_scheduler=False)
+    async with app.router.lifespan_context(app):
+        # Simulate TLS-terminating proxy where app sees http:// but browser sends https:// Origin
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sales.dewy.ch") as c:
+            assert (await c.get("/admin/app.js")).status_code == 200
+
+            r_redir = await c.get("/admin?tab=setup", headers={"Accept": "text/html"})
+            assert r_redir.status_code == 303
+            assert r_redir.headers["location"].startswith("/admin/login?next=")
+
+            r_login = await c.post(
+                "/admin/login",
+                data={"password": "pw123", "next": "/admin?tab=setup"},
+                headers={"Origin": "https://sales.dewy.ch", "X-Forwarded-Proto": "https, http"},
+            )
+            assert r_login.status_code == 303 and r_login.headers["location"] == "/admin?tab=setup"
+            assert "secure" in r_login.headers.get("set-cookie", "").lower()
+            sess_cookie = r_login.cookies[admin.SESSION_COOKIE]
+            ck_hdr = {"Cookie": f"{admin.SESSION_COOKIE}={sess_cookie}"}
+
+            # Already signed in visits /admin/login -> redirected straight to /admin
+            r_again = await c.get("/admin/login", headers=ck_hdr)
+            assert r_again.status_code == 303 and r_again.headers["location"] == "/admin"
+
+            # Setup page renders direct 1-click links for non-technical users
+            r_setup = await c.get("/admin?tab=setup", headers=ck_hdr)
+            assert r_setup.status_code == 200
+            for expected in (
+                "api.slack.com/apps?new_app=1&manifest_yaml=",
+                "app.close.com/settings/api/",
+                "fathom.video/customize",
+                "platform.deepseek.com/api_keys",
+                "Where do I find my Slack keys?",
+            ):
+                assert expected in r_setup.text
+
+            # Saving AI settings writes LLM_API_KEY and LLM_BASE_URL
+            r_save = await c.post(
+                "/admin/setup/safety",
+                data={
+                    "pilot_draft_only": "true",
+                    "llm_api_key": "sk-new-key",
+                    "llm_provider": "openai",
+                    "llm_base_url": "https://api.deepseek.com",
+                    "llm_model_closer": "deepseek-chat",
+                    "llm_model_pm": "deepseek-chat",
+                },
+                headers={**ck_hdr, "Origin": "https://sales.dewy.ch"},
+            )
+            assert r_save.status_code == 303
+            env_text = env_file.read_text()
+            assert "LLM_API_KEY=sk-new-key" in env_text
+            assert "LLM_BASE_URL=https://api.deepseek.com" in env_text
+    admin._AUTH_FAILURES.clear()

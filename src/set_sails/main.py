@@ -9,20 +9,20 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from sales_ai.admin import build_admin_router, check_admin_auth
-from sales_ai.approvals import queue
-from sales_ai.config import Settings, Workspace
-from sales_ai.db.models import ApprovalItem, WebhookEvent
-from sales_ai.db.session import init_db, make_engine, make_sessionmaker
-from sales_ai.deps import Deps
-from sales_ai.integrations.close_client import HttpCloseClient, verify_close_webhook
-from sales_ai.integrations.fathom_client import HttpFathomClient, verify_fathom_webhook
-from sales_ai.integrations.llm_client import make_llm_client
-from sales_ai.schemas.approvals import ApprovalOut, DecideRequest
-from sales_ai.schemas.webhooks import CloseWebhook, FathomMeeting
+from set_sails.admin import build_admin_router, check_admin_auth
+from set_sails.approvals import queue
+from set_sails.config import Settings, Workspace
+from set_sails.db.models import ApprovalItem, WebhookEvent
+from set_sails.db.session import init_db, make_engine, make_sessionmaker
+from set_sails.deps import Deps
+from set_sails.integrations.close_client import HttpCloseClient, verify_close_webhook
+from set_sails.integrations.fathom_client import HttpFathomClient, verify_fathom_webhook
+from set_sails.integrations.llm_client import make_llm_client
+from set_sails.schemas.approvals import ApprovalOut, DecideRequest
+from set_sails.schemas.webhooks import CloseWebhook, FathomMeeting
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ async def build_deps(settings: Settings | None = None) -> Deps:
     engine = make_engine(settings.database_url)
     await init_db(engine)
     return Deps(settings=settings, ws=ws, sessions=make_sessionmaker(engine),
-                close=HttpCloseClient(settings.close_api_key),
+                close=HttpCloseClient(settings.close_api_key, read_only=settings.close_read_only),
                 fathom=HttpFathomClient(settings.fathom_api_key), llm=make_llm_client(settings),
                 slack=AsyncWebClient(token=settings.slack_bot_token))
 
@@ -51,19 +51,26 @@ async def _first_delivery(deps: Deps, provider: str, event_id: str) -> bool:
             return False
 
 
+async def _release_delivery(deps: Deps, provider: str, event_id: str) -> None:
+    async with deps.sessions() as s:
+        await s.execute(delete(WebhookEvent).where(
+            WebhookEvent.provider == provider, WebhookEvent.event_id == event_id))
+        await s.commit()
+
+
 def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
     from slack_bolt.adapter.fastapi.async_handler import AsyncSlackRequestHandler
 
-    from sales_ai import scheduler
-    from sales_ai.integrations.slack_app import build_slack_app
-    from sales_ai.mcp_server.server import build_mcp
-    from sales_ai.workflows.no_show import handle_close_event
-    from sales_ai.workflows.post_call import handle_fathom_recording
+    from set_sails import scheduler
+    from set_sails.integrations.slack_app import build_slack_app
+    from set_sails.mcp_server.server import build_mcp
+    from set_sails.workflows.no_show import handle_close_event
+    from set_sails.workflows.post_call import handle_fathom_recording
 
     state: dict = {}
 
     def _refresh_slack(d: Deps) -> None:
-        if d.settings.slack_bot_token.removeprefix("xoxb-") and d.settings.slack_signing_secret:
+        if d.slack_ready and d.settings.slack_signing_secret:
             bolt = build_slack_app(d)
             state["bolt"] = bolt
             state["slack"] = AsyncSlackRequestHandler(bolt)
@@ -80,7 +87,7 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
         d: Deps = state["deps"]
         s = Settings()
         d.settings = s
-        d.close = HttpCloseClient(s.close_api_key)
+        d.close = HttpCloseClient(s.close_api_key, read_only=s.close_read_only)
         d.fathom = HttpFathomClient(s.fathom_api_key)
         d.llm = make_llm_client(s)
         d.slack = AsyncWebClient(token=s.slack_bot_token)
@@ -107,7 +114,7 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
         for t in tasks:
             t.cancel()
 
-    app = FastAPI(title="Sales AI", lifespan=lifespan)
+    app = FastAPI(title="Set Sails", lifespan=lifespan)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -140,7 +147,11 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
         hook = CloseWebhook.model_validate_json(raw)
         if not await _first_delivery(d, "close", hook.event.id):
             return {"status": "duplicate"}
-        await handle_close_event(d, hook.event)
+        try:
+            await handle_close_event(d, hook.event)
+        except Exception:
+            await _release_delivery(d, "close", hook.event.id)
+            raise
         return {"status": "ok"}
 
     @app.post("/webhooks/fathom")
@@ -154,7 +165,11 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
             raise HTTPException(401, "bad signature")
         if not await _first_delivery(d, "fathom", h["webhook-id"]):
             return {"status": "duplicate"}
-        card = await handle_fathom_recording(d, FathomMeeting.model_validate_json(raw))
+        try:
+            card = await handle_fathom_recording(d, FathomMeeting.model_validate_json(raw))
+        except Exception:
+            await _release_delivery(d, "fathom", h["webhook-id"])
+            raise
         return {"status": "ok", "call_card_id": card.id if card else None}
 
     @app.post("/slack/events")

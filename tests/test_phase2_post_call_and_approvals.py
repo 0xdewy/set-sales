@@ -7,12 +7,12 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from sales_ai.approvals import queue
-from sales_ai.db.models import ApprovalItem, CallCard, DraftDiff, ScheduledJob, SentResource, utcnow
-from sales_ai.main import create_app
-from sales_ai.scheduler import run_due_jobs
-from sales_ai.schemas.webhooks import FathomMeeting
-from sales_ai.workflows.post_call import handle_fathom_recording, poll_meetings
+from set_sails.approvals import queue
+from set_sails.db.models import ApprovalItem, CallCard, DraftDiff, ScheduledJob, SentResource, utcnow
+from set_sails.main import create_app
+from set_sails.scheduler import run_due_jobs
+from set_sails.schemas.webhooks import FathomMeeting
+from set_sails.workflows.post_call import handle_fathom_recording, poll_meetings
 from tests.conftest import REP_SLACK, fathom_payload, meeting
 from tests.test_phase1_foundation import _fathom_sig
 
@@ -91,7 +91,7 @@ async def _email_item(deps) -> ApprovalItem:
         deps, idempotency_key="email:lead_1:t1", action_type="send_email", rep_slug="alex_rivera",
         lead_id="lead_1", summary="EMAIL to Sam",
         payload={"to": ["sam@prospect.com"], "subject": "Recap", "body": "Original body",
-                 "contact_id": "cont_1", "resource_id": "res_roi_calc"})
+                 "contact_id": "cont_1", "resource_id": "dea_roi_50k_to_350k"})
 
 
 async def test_concurrent_double_approve_sends_once(deps):
@@ -104,7 +104,7 @@ async def test_concurrent_double_approve_sends_once(deps):
     assert len(deps.close.called("send_email")) == 1
     done = next(r for r in results if isinstance(r, ApprovalItem))
     assert done.status == "approved" and done.execution_result_json["sent"]
-    assert await _count(deps, SentResource, SentResource.resource_id == "res_roi_calc") == 1
+    assert await _count(deps, SentResource, SentResource.resource_id == "dea_roi_50k_to_350k") == 1
     with pytest.raises(queue.AlreadyDecidedError):
         await queue.approve_item(deps, item.id, REP_SLACK)
 

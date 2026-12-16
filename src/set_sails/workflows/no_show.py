@@ -6,12 +6,13 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from sales_ai.agents import rep_agent
-from sales_ai.db.models import CallCard, ScheduledJob, utcnow
-from sales_ai.deps import Deps
-from sales_ai.integrations.close_client import parse_dt
-from sales_ai.scheduler import cancel_jobs, schedule_job
-from sales_ai.schemas.webhooks import CloseEvent
+from set_sails.agents import rep_agent
+from set_sails.db.models import CallCard, ScheduledJob, utcnow
+from set_sails.deps import Deps
+from set_sails.integrations.close_client import parse_dt
+from set_sails.scheduler import cancel_jobs, schedule_job
+from set_sails.schemas.webhooks import CloseEvent
+from set_sails.workflows.post_call import CANCELED
 
 NEXT = {"ten_day": ("one_month", "1_month"), "one_month": ("three_month", "3_month")}
 
@@ -88,7 +89,7 @@ async def handle_close_event(deps: Deps, ev: CloseEvent, now: datetime | None = 
     if not lead_id:
         return
     if ev.name == "activity.meeting.created":
-        if d.get("starts_at") and parse_dt(d["starts_at"]) > now:
+        if d.get("status") not in CANCELED and d.get("starts_at") and parse_dt(d["starts_at"]) > now:
             await cancel_cadence(deps, lead_id)
     elif ev.name in ("activity.email.created", "activity.sms.created") and d.get("direction") in (
             "incoming", "inbound"):  # Close SMS uses "inbound"

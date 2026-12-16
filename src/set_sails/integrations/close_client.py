@@ -72,13 +72,23 @@ def _custom(fields: dict) -> dict:
     return {f"custom.{k}": v for k, v in fields.items()}
 
 
+READ_ONLY_POST_PATHS = frozenset({"/data/search/", "/report/activity/"})
+
+
 class HttpCloseClient:
-    def __init__(self, api_key: str, http: httpx.AsyncClient | None = None):
+    def __init__(self, api_key: str, http: httpx.AsyncClient | None = None, read_only: bool = True):
+        self.read_only = read_only
         self.http = http or httpx.AsyncClient(
             base_url=BASE_URL, auth=(api_key, ""), timeout=30
         )
 
     async def _req(self, method: str, path: str, **kw: Any) -> dict:
+        if self.read_only and not (
+            method == "GET" or (method == "POST" and path in READ_ONLY_POST_PATHS)
+        ):
+            raise PermissionError(
+                f"CloseClient is in read-only mode; blocked {method} {path}"
+            )
         for attempt in range(4):
             resp = await self.http.request(method, path, **kw)
             if resp.status_code != 429 and resp.status_code < 500 or attempt == 3:
@@ -200,20 +210,115 @@ class HttpCloseClient:
     async def get_me(self) -> dict:
         return await self._req("GET", "/me/")
 
+    async def _get_all(self, path: str, params: dict[str, Any] | None = None, limit: int = 100) -> list[dict]:
+        """Paginate through a Close list endpoint until has_more is False."""
+        q: dict[str, Any] = {"_limit": limit, "_skip": 0, **(params or {})}
+        out: list[dict] = []
+        while True:
+            page = await self._req("GET", path, params=q)
+            out.extend(page.get("data", []))
+            if not page.get("has_more"):
+                break
+            q["_skip"] += q["_limit"]
+        return out
+
     async def list_users(self) -> list[dict]:
-        return (await self._req("GET", "/user/")).get("data", [])
+        return await self._get_all("/user/")
 
     async def list_opportunity_statuses(self) -> list[dict]:
-        return (await self._req("GET", "/status/opportunity/")).get("data", [])
+        return await self._get_all("/status/opportunity/")
 
     async def list_lead_custom_fields(self) -> list[dict]:
-        return (await self._req("GET", "/custom_field/lead/")).get("data", [])
+        return await self._get_all("/custom_field/lead/")
 
     async def create_lead_custom_field(self, name: str, field_type: str) -> dict:
         return await self._req("POST", "/custom_field/lead/", json={"name": name, "type": field_type})
 
     async def list_custom_activity_types(self) -> list[dict]:
-        return (await self._req("GET", "/custom_activity/")).get("data", [])
+        return await self._get_all("/custom_activity/")
+
+    async def list_opportunities(
+        self, status_id: str | None = None, limit: int = 50, order_by: str = "-date_updated",
+    ) -> list[dict]:
+        params: dict[str, Any] = {"_limit": limit, "_order_by": order_by}
+        if status_id:
+            params["status_id"] = status_id
+        return (await self._req("GET", "/opportunity/", params=params)).get("data", [])
+
+    async def search_leads_with_custom_activity(
+        self, custom_activity_type_id: str, limit: int = 25, since_iso: str | None = None,
+    ) -> list[dict]:
+        """Read-only /data/search/ for leads that have a given custom activity type."""
+        rel_queries: list[dict[str, Any]] = [{
+            "type": "field_condition",
+            "field": {"type": "regular_field", "object_type": "activity.custom_activity",
+                      "field_name": "custom_activity_type_id"},
+            "condition": {"type": "term", "values": [custom_activity_type_id]},
+        }]
+        if since_iso:
+            rel_queries.append({
+                "type": "field_condition",
+                "field": {"type": "regular_field", "object_type": "activity.custom_activity",
+                          "field_name": "date_created"},
+                "condition": {"type": "moment_range",
+                              "on_or_after": {"type": "fixed_utc", "value": since_iso}},
+            })
+        body = {
+            "query": {
+                "type": "and",
+                "queries": [
+                    {"type": "object_type", "object_type": "lead"},
+                    {
+                        "type": "has_related", "this_object_type": "lead",
+                        "related_object_type": "activity.custom_activity",
+                        "related_query": {"type": "and", "queries": rel_queries},
+                    },
+                ],
+            },
+            "_fields": {"lead": ["id", "display_name"]},
+            "_limit": limit,
+            "sort": [{"direction": "desc", "field": {
+                "type": "regular_field", "object_type": "lead", "field_name": "date_updated"}}],
+        }
+        return (await self._req("POST", "/data/search/", json=body)).get("data", [])
+
+    async def list_custom_activities(
+        self, lead_id: str, custom_activity_type_id: str, limit: int = 10,
+        since_iso: str | None = None,
+    ) -> list[dict]:
+        """Close requires lead_id whenever custom_activity_type_id is filtered."""
+        params: dict[str, Any] = {
+            "lead_id": lead_id, "custom_activity_type_id": custom_activity_type_id, "_limit": limit,
+        }
+        if since_iso:
+            params["date_created__gte"] = since_iso
+        return (await self._req("GET", "/activity/custom/", params=params)).get("data", [])
+
+    async def list_emails(
+        self, *, user_id: str | None = None, lead_id: str | None = None,
+        since_iso: str | None = None, limit: int = 50,
+    ) -> list[dict]:
+        params: dict[str, Any] = {"_limit": limit}
+        if user_id:
+            params["user_id"] = user_id
+        if lead_id:
+            params["lead_id"] = lead_id
+        if since_iso:
+            params["date_created__gte"] = since_iso
+        return (await self._req("GET", "/activity/email/", params=params)).get("data", [])
+
+    async def list_sms(
+        self, *, user_id: str | None = None, lead_id: str | None = None,
+        since_iso: str | None = None, limit: int = 50,
+    ) -> list[dict]:
+        params: dict[str, Any] = {"_limit": limit}
+        if user_id:
+            params["user_id"] = user_id
+        if lead_id:
+            params["lead_id"] = lead_id
+        if since_iso:
+            params["date_created__gte"] = since_iso
+        return (await self._req("GET", "/activity/sms/", params=params)).get("data", [])
 
     async def create_webhook(self, url: str, events: list[dict]) -> dict:
         return await self._req("POST", "/webhook/", json={"url": url, "events": events})

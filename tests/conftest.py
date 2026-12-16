@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sales_ai.config import Settings, Workspace
-from sales_ai.db.models import utcnow
-from sales_ai.db.session import init_db, make_engine, make_sessionmaker
-from sales_ai.deps import Deps
-from sales_ai.integrations.close_client import parse_dt
+from set_sails.config import Settings, Workspace
+from set_sails.db.models import utcnow
+from set_sails.db.session import init_db, make_engine, make_sessionmaker
+from set_sails.deps import Deps
+from set_sails.integrations.close_client import parse_dt
 
 REPO_WORKSPACE = Path(__file__).resolve().parents[1] / "workspace"
 REP_SLACK = "U01234567"
@@ -124,7 +124,7 @@ class FakeLLM:
         if "messages for a sales closer" in system:
             if '"subject"' in system:
                 return {"subject": "Recap from today", "body": "Hey Sam, quick recap.",
-                        "resource_id": "res_roi_calc"}
+                        "resource_id": "dea_roi_50k_to_350k"}
             return {"text": "Hey Sam, quick one.", "resource_id": None}
         if "CEO's daily brief" in system:
             return {"brief_markdown": "Wins & Cash: steady."}
@@ -192,11 +192,18 @@ def fathom_payload(recording_id=123, start=None) -> dict:
 
 @pytest.fixture
 def workspace(tmp_path) -> Workspace:
-    """Repo workspace with the pilot switch off for the rep, so sends can be tested."""
+    """Isolated workspace with a synthetic test rep so tests stay decoupled from production roster."""
     root = tmp_path / "workspace"
     shutil.copytree(REPO_WORKSPACE, root)
-    roster = yaml.safe_load((root / "reps/roster.yaml").read_text())
-    roster["reps"][0]["pilot_draft_only"] = False
+    roster = {
+        "managers": [{"slug": "jordan_pm", "name": "Jordan Lee", "slack_user_id": MANAGER_SLACK}],
+        "reps": [{
+            "slug": "alex_rivera", "name": "Alex Rivera", "email": "alex@company.com",
+            "close_user_id": "user_abc123", "slack_user_id": REP_SLACK,
+            "timezone": "America/New_York", "eod_hour_local": 17,
+            "voice_file": "reps/alex_rivera/voice.md", "pilot_draft_only": False, "active": True,
+        }],
+    }
     (root / "reps/roster.yaml").write_text(yaml.safe_dump(roster))
     return Workspace(root)
 

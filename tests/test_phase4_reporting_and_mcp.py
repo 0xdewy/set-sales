@@ -4,11 +4,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import select
 
-from sales_ai.approvals.queue import ForbiddenApproverError
-from sales_ai.db.models import EodReport, utcnow
-from sales_ai.mcp_server.server import build_mcp
-from sales_ai.scheduler import ensure_recurring_jobs, run_due_jobs, schedule_job
-from sales_ai.workflows.reporting import add_eod_note
+from set_sails.approvals.queue import ForbiddenApproverError
+from set_sails.db.models import EodReport, utcnow
+from set_sails.mcp_server.server import build_mcp
+from set_sails.scheduler import ensure_recurring_jobs, run_due_jobs, schedule_job
+from set_sails.workflows.reporting import add_eod_note
 from tests.conftest import MANAGER_SLACK, REP_SLACK, make_deps, meeting
 from tests.test_phase3_workflows_and_commissions import _jobs
 
@@ -35,8 +35,8 @@ async def test_eod_auto_derived_and_ceo_brief_posted(deps):
     assert card["blocks"][1]["elements"][0]["action_id"] == "eod:add_note"
     await add_eod_note(deps, eod.id, "Two proposals out.")
 
-    from sales_ai.db.models import ScheduledJob
-    from sales_ai.workflows.reporting import run_ceo_brief
+    from set_sails.db.models import ScheduledJob
+    from set_sails.workflows.reporting import run_ceo_brief
     job = ScheduledJob(dedupe_key="x", job_type="ceo_brief", run_at=now, status="running",
                        payload_json={"report_date": eod.report_date})
     await run_ceo_brief(deps, job)

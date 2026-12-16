@@ -9,14 +9,14 @@ from datetime import datetime, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from sales_ai.agents import rep_agent
-from sales_ai.compaction.pipeline import compact
-from sales_ai.db.models import CallCard, ScheduledJob, utcnow
-from sales_ai.deps import Deps
-from sales_ai.integrations import slack_app
-from sales_ai.integrations.close_client import parse_dt
-from sales_ai.scheduler import schedule_job
-from sales_ai.schemas.webhooks import FathomMeeting
+from set_sails.agents import rep_agent
+from set_sails.compaction.pipeline import compact
+from set_sails.db.models import CallCard, ScheduledJob, utcnow
+from set_sails.deps import Deps
+from set_sails.integrations import slack_app
+from set_sails.integrations.close_client import parse_dt
+from set_sails.scheduler import cancel_jobs, schedule_job
+from set_sails.schemas.webhooks import FathomMeeting
 
 log = logging.getLogger(__name__)
 MAX_MEETING = timedelta(hours=3)
@@ -36,8 +36,10 @@ async def poll_meetings(deps: Deps, now: datetime | None = None) -> int:
         ends = parse_dt(m["ends_at"])
         rep = deps.ws.roster.rep_by(close_user_id=m.get("user_id"))
         external = [a.get("email") for a in m.get("attendees", []) if not a.get("user_id")]
-        if (ends < now - timedelta(hours=2) or not m.get("lead_id") or not external or rep is None
-                or m.get("status") in CANCELED):
+        if m.get("status") in CANCELED:
+            await cancel_jobs(deps, f"post_call:{m['id']}")
+            continue
+        if ends < now - timedelta(hours=2) or not m.get("lead_id") or not external or rep is None:
             continue
         await schedule_job(deps, f"post_call:{m['id']}", "post_call_check", ends + grace, {
             "meeting_id": m["id"], "lead_id": m["lead_id"], "rep_slug": rep.slug,
@@ -75,6 +77,8 @@ async def run_post_call_check(deps: Deps, job: ScheduledJob) -> None:
                     and await handle_fathom_recording(deps, m)):
                 return
         # No recording for this call after all: fall through and prompt the rep.
+    if not (deps.slack_ready and rep.slack_user_id):
+        return
     resp = await deps.slack.chat_postMessage(
         channel=rep.slack_user_id, text="Missed call? No Fathom recording yet.",
         blocks=slack_app.call_outcome_blocks(
@@ -174,7 +178,7 @@ async def schedule_warmup(deps: Deps, lead_id: str, rep_slug: str, meeting: dict
 
 async def handle_call_outcome(deps: Deps, outcome: str, value: dict, actor: str) -> None:
     """Rep-confirmed outcome from the missed-call prompt. Applies to Close immediately."""
-    from sales_ai.workflows import no_show
+    from set_sails.workflows import no_show
 
     lead_id, types = value["lead_id"], deps.ws.workflows.close_custom_activity_types
     if outcome == "no_show":

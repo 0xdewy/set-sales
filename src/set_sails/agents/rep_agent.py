@@ -7,10 +7,11 @@ import json
 
 from sqlalchemy import select
 
-from sales_ai.approvals import queue
-from sales_ai.db.models import ApprovalItem, CallCard
-from sales_ai.deps import Deps
-from sales_ai.workflows.resource_matcher import pick_resources
+from set_sails.approvals import queue
+from set_sails.db.models import ApprovalItem, CallCard
+from set_sails.deps import Deps
+from set_sails.integrations.llm_client import resolve_model
+from set_sails.workflows.resource_matcher import pick_resources
 
 SYSTEM = """You write {channel} messages for a sales closer, in their voice.
 
@@ -19,6 +20,9 @@ SYSTEM = """You write {channel} messages for a sales closer, in their voice.
 
 ## Message writing examples
 {writing}
+
+## Product & package knowledge
+{products}
 
 ## Resource picking examples
 {picking}
@@ -44,10 +48,51 @@ PURPOSES = {
 }
 
 
+LEAD_CUSTOM_KEYS = (
+    "Avatar", "Visa Status", "Buyer Readiness Stage", "Tier", "Expected Close Date", "Setter",
+)
+
+
+def _lead_profile(lead: dict) -> dict:
+    custom = lead.get("custom") or {}
+    profile = {k: custom[k] for k in LEAD_CUSTOM_KEYS if custom.get(k) is not None}
+    return {
+        "display_name": lead.get("display_name"),
+        "contacts": lead.get("contacts"),
+        "custom": profile,
+    }
+
+
+def _compact_custom_activity(act: dict) -> dict | None:
+    """Keep Fathom / Strategy Call / Setter Hand Off summaries without blowing context."""
+    fields = {
+        k: (v[:1500] if isinstance(v, str) and len(v) > 1500 else v)
+        for k, v in act.items()
+        if k.startswith("custom.") and v
+    }
+    if not fields:
+        return None
+    return {
+        "_type": "CustomActivity",
+        "custom_activity_type_id": act.get("custom_activity_type_id"),
+        "date_created": act.get("date_created"),
+        "fields": fields,
+    }
+
+
 async def _context(deps: Deps, lead_id: str) -> tuple[dict, list[dict], list[dict]]:
     lead = await deps.close.get_lead(lead_id)
-    acts = await deps.close.list_recent_activities(lead_id, limit=15)
-    recent = [a for a in acts if a.get("_type") in ("Email", "Note", "SMS")][:5]
+    acts = await deps.close.list_recent_activities(lead_id, limit=30)
+    comms = [a for a in acts if a.get("_type") in ("Email", "Note", "SMS")][:5]
+    custom_acts: list[dict] = []
+    for a in acts:
+        if a.get("_type") == "CustomActivity":
+            comp = _compact_custom_activity(a)
+            if comp:
+                custom_acts.append(comp)
+            if len(custom_acts) >= 2:
+                break
+    recent = comms + custom_acts
     async with deps.sessions() as s:
         cards = (await s.scalars(select(CallCard).where(CallCard.lead_id == lead_id)
                                  .order_by(CallCard.created_at.desc()).limit(3))).all()
@@ -63,19 +108,28 @@ async def draft_message(
     rep = deps.ws.roster.rep(rep_slug)
     lead, recent, cards = await _context(deps, lead_id)
     stage = bucket or (cards[0]["call_type"] if cards else None)
-    resources = await pick_resources(deps, lead_id, cards, stage)
+    profile = _lead_profile(lead)
+    ctx_text = " ".join(
+        str(v) for v in (profile["custom"].values()) if v
+    ) + " " + " ".join(
+        str(a.get("fields", "")) for a in recent if a.get("_type") == "CustomActivity"
+    )
+    resources = await pick_resources(deps, lead_id, cards, stage, context_text=ctx_text)
     system = SYSTEM.format(
         channel=channel, voice=deps.ws.text(rep.voice_file),
         writing=deps.ws.text("skills/message_writing.md"),
+        products=deps.ws.text("playbooks/products.md"),
         picking=deps.ws.text("skills/resource_picking.md"), shape=SHAPES[channel])
     user = json.dumps({
         "task": PURPOSES[purpose], "goal_hint": goal_hint, "inbound_message": inbound_text,
-        "closer_name": rep.name, "lead": {k: lead.get(k) for k in ("display_name", "contacts")},
+        "closer_name": rep.name, "lead": profile,
         "recent_activity": recent, "call_cards": cards, "next_call_booked": next_call_booked,
         "follow_up_bucket": bucket,
         "candidate_resources": [r.model_dump() for r in resources],
     }, default=str)
-    draft = await deps.llm.complete_json(deps.settings.llm_model_closer, system, user)
+    draft = await deps.llm.complete_json(
+        resolve_model(deps.settings, deps.settings.llm_model_closer), system, user
+    )
     if draft.get("resource_id") not in {r.id for r in resources}:
         draft["resource_id"] = None
     return draft, lead

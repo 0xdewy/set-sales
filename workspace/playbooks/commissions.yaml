@@ -1,5 +1,7 @@
 version: "2026-01"
 currency: USD
+# DEA commissions pay strictly on Cash Collected (never Contract Value).
+basis: cash_collected
 rules:
   deposit:
     rate_percent: 5.0

@@ -7,13 +7,28 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
 
-from sales_ai.approvals import queue
-from sales_ai.config import Commissions
-from sales_ai.db.models import ApprovalItem, CommissionPayout, utcnow
-from sales_ai.deps import Deps
+from set_sails.approvals import queue
+from set_sails.config import Commissions
+from set_sails.db.models import ApprovalItem, CommissionPayout, utcnow
+from set_sails.deps import Deps
 
 ACTION = {"deposit": "log_deposit", "closed_won": "log_closed_won", "clawback": "log_clawback"}
 REMINDER_HOUR_LOCAL = 9
+
+
+def parse_money_to_cents(value: object) -> int | None:
+    """Normalize Close money formats ('$200.00' string, 8640.0 float dollars, or None) to cents."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return round(float(value) * 100)
+    cleaned = str(value).strip().replace("$", "").replace(",", "")
+    if not cleaned:
+        return None
+    try:
+        return round(float(cleaned) * 100)
+    except ValueError:
+        return None
 
 
 def compute_commission(
@@ -38,8 +53,11 @@ def compute_commission(
         setter_payout = 0
     else:
         rule = c.rules.closed_won
-        tier = next(t for t in rule.tiers
-                    if t.min_cents <= amount_cents and (t.max_cents is None or amount_cents <= t.max_cents))
+        tier = next((t for t in rule.tiers
+                     if t.min_cents <= amount_cents and (t.max_cents is None or amount_cents <= t.max_cents)),
+                    None)
+        if tier is None:
+            raise ValueError(f"no commission tier for {amount_cents} cents")
         rate, status = tier.rate_percent, "approved_for_payroll"
         snap = {"tier": tier.model_dump(), "setter_split_percent": rule.setter_split_percent,
                 "split_mode": rule.split_mode}
@@ -77,8 +95,12 @@ async def record_deal_event(
         lead_id, opportunity_id = lead_id or parent.lead_id, opportunity_id or parent.opportunity_id
         setter_slug = setter_slug or parent.setter_slug
     deps.ws.roster.rep(rep_slug or "")
+    if setter_slug and setter_slug == rep_slug:
+        setter_slug = None
     if not lead_id:
         raise ValueError("lead_id is required")
+    if amount_cents <= 0:
+        raise ValueError("amount_cents must be positive")
     preview = compute_commission(deps.ws.commissions, event_type, amount_cents, setter_slug, parent)
     payload = {"event_type": event_type, "lead_id": lead_id, "opportunity_id": opportunity_id,
                "amount_cents": amount_cents, "setter_slug": setter_slug,
@@ -101,7 +123,7 @@ def next_business_day(d: date) -> date:
 
 async def execute_revenue(deps: Deps, item: ApprovalItem, p: dict) -> dict:
     """Runs once, after a manager approves. Writes exactly one ledger row."""
-    from sales_ai.workflows.no_show import cancel_cadence
+    from set_sails.workflows.no_show import cancel_cadence
 
     event, lead_id, opp = p["event_type"], p["lead_id"], p.get("opportunity_id")
     wf = deps.ws.workflows
@@ -117,7 +139,7 @@ async def execute_revenue(deps: Deps, item: ApprovalItem, p: dict) -> dict:
         due = next_business_day(utcnow().astimezone(tz).date())
         await deps.close.create_task(lead_id, rep.close_user_id, wf.deposit.onboarding_task_text,
                                      due.isoformat())
-        if wf.deposit.remind_closer_in_slack:
+        if wf.deposit.remind_closer_in_slack and deps.slack_ready and rep.slack_user_id:
             post_at = datetime.combine(due, time(REMINDER_HOUR_LOCAL), tz)
             await deps.slack.chat_scheduleMessage(
                 channel=rep.slack_user_id, post_at=int(post_at.timestamp()),

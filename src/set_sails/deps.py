@@ -7,10 +7,10 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from sales_ai.config import Settings, Workspace
-from sales_ai.integrations.close_client import CloseClient
-from sales_ai.integrations.fathom_client import FathomClient
-from sales_ai.integrations.llm_client import LLMClient
+from set_sails.config import Settings, Workspace
+from set_sails.integrations.close_client import CloseClient
+from set_sails.integrations.fathom_client import FathomClient
+from set_sails.integrations.llm_client import LLMClient
 
 
 class TrackerExporter(Protocol):
@@ -34,3 +34,13 @@ class Deps:
     llm: LLMClient
     slack: Any  # slack_sdk AsyncWebClient (chat_postMessage, chat_update, chat_scheduleMessage, views_open)
     tracker: TrackerExporter = field(default_factory=NullTrackerExporter)
+
+    @property
+    def slack_ready(self) -> bool:
+        return bool(self.settings.slack_bot_token.removeprefix("xoxb-"))
+
+    @property
+    def close_ready(self) -> bool:
+        from set_sails.integrations.close_client import HttpCloseClient
+
+        return bool(self.settings.close_api_key) or not isinstance(self.close, HttpCloseClient)

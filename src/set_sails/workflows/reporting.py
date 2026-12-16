@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
-from sales_ai.agents import pm_agent
-from sales_ai.approvals.queue import OUTBOUND
-from sales_ai.db.models import (
+from set_sails.agents import pm_agent
+from set_sails.approvals.queue import OUTBOUND
+from set_sails.db.models import (
     ApprovalItem,
     CallCard,
     EodReport,
@@ -18,21 +18,12 @@ from sales_ai.db.models import (
     ScheduledJob,
     utcnow,
 )
-from sales_ai.deps import Deps
-from sales_ai.integrations import slack_app
-from sales_ai.integrations.close_client import HttpCloseClient
-from sales_ai.schemas.reports import CeoBriefInputs, RepEodMetrics
-from sales_ai.workflows.post_call import CANCELED
+from set_sails.deps import Deps
+from set_sails.integrations import slack_app
+from set_sails.schemas.reports import CeoBriefInputs, RepEodMetrics
+from set_sails.workflows.post_call import CANCELED
 
 STALE_APPROVAL = timedelta(hours=4)
-
-
-def _close_ready(deps: Deps) -> bool:
-    return bool(deps.settings.close_api_key) or not isinstance(deps.close, HttpCloseClient)
-
-
-def _slack_ready(deps: Deps) -> bool:
-    return bool(deps.settings.slack_bot_token.removeprefix("xoxb-"))
 
 
 async def _upsert_report(deps: Deps, report_date: str, rep_slug: str | None, report_type: str,
@@ -57,7 +48,7 @@ async def rep_eod_metrics(deps: Deps, rep_slug: str, report_date: str) -> RepEod
     meetings = (
         [m for m in await deps.close.list_meetings(starts_after=start, ends_before=end)
          if m.get("user_id") == rep.close_user_id]
-        if _close_ready(deps) else []
+        if deps.close_ready else []
     )
     async with deps.sessions() as s:
         cards = await s.scalar(select(func.count()).select_from(CallCard).where(
@@ -79,7 +70,7 @@ async def run_rep_eod(deps: Deps, job: ScheduledJob) -> EodReport:
     rep = deps.ws.roster.rep(p["rep_slug"])
     metrics = (await rep_eod_metrics(deps, rep.slug, p["report_date"])).model_dump()
     row = await _upsert_report(deps, p["report_date"], rep.slug, "rep_eod", metrics_json=metrics)
-    if _slack_ready(deps) and rep.slack_user_id:
+    if deps.slack_ready and rep.slack_user_id:
         resp = await deps.slack.chat_postMessage(
             channel=rep.slack_user_id, text=f"EOD {p['report_date']}",
             blocks=slack_app.eod_blocks(rep.name, p["report_date"], metrics, row.id))
@@ -91,12 +82,19 @@ async def run_rep_eod(deps: Deps, job: ScheduledJob) -> EodReport:
 async def add_eod_note(deps: Deps, report_id: str, note: str) -> None:
     async with deps.sessions() as s:
         row = await s.get(EodReport, report_id)
+        if row is None:
+            return
         row.notes_text = note
         await s.commit()
 
 
-async def ceo_brief_inputs(deps: Deps, report_date: str, now: datetime) -> CeoBriefInputs:
+async def ceo_brief_inputs(
+    deps: Deps, report_date: str, now: datetime,
+    date_start: str | None = None, date_end: str | None = None,
+) -> CeoBriefInputs:
     day = datetime.combine(date.fromisoformat(report_date), time(), ZoneInfo("UTC"))
+    start_iso = date_start or day.isoformat()
+    end_iso = date_end or (day + timedelta(days=1)).isoformat()
     async with deps.sessions() as s:
         eods = (await s.scalars(select(EodReport).where(
             EodReport.report_date == report_date, EodReport.report_type == "rep_eod"))).all()
@@ -110,9 +108,8 @@ async def ceo_brief_inputs(deps: Deps, report_date: str, now: datetime) -> CeoBr
     for j in touches:
         cold.setdefault(j.payload_json["bucket"], set()).add(j.payload_json["lead_id"])
     report = (
-        await deps.close.get_activity_report(
-            deps.settings.close_org_id, day.isoformat(), (day + timedelta(days=1)).isoformat())
-        if _close_ready(deps) else {"note": "Close CRM not connected yet"}
+        await deps.close.get_activity_report(deps.settings.close_org_id, start_iso, end_iso)
+        if deps.close_ready else {"note": "Close CRM not connected yet"}
     )
     return CeoBriefInputs(
         report_date=report_date,
@@ -132,7 +129,7 @@ async def run_ceo_brief(deps: Deps, job: ScheduledJob) -> EodReport:
     brief = await pm_agent.ceo_brief(deps, inputs.model_dump())
     row = await _upsert_report(deps, report_date, None, "ceo_brief", status="generated",
                                metrics_json=inputs.model_dump(), notes_text=brief)
-    if _slack_ready(deps) and deps.settings.slack_ceo_channel_id:
+    if deps.slack_ready and deps.settings.slack_ceo_channel_id:
         resp = await deps.slack.chat_postMessage(
             channel=deps.settings.slack_ceo_channel_id,
             text=f"*CEO Daily Brief, {report_date}*\n\n{brief}")

@@ -14,12 +14,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "sqlite+aiosqlite:///./data/sales_ai.db"
+    database_url: str = "sqlite+aiosqlite:///./data/set_sails.db"
     workspace_dir: Path = Path("./workspace")
 
     close_api_key: str = ""
     close_org_id: str = ""
     close_webhook_secret: str = ""
+    close_read_only: bool = True
 
     fathom_api_key: str = ""
     fathom_webhook_secret: str = ""
@@ -30,11 +31,22 @@ class Settings(BaseSettings):
     slack_ceo_channel_id: str = ""
     slack_pm_channel_id: str = ""
 
-    llm_provider: Literal["openai", "anthropic"] = "openai"
+    llm_provider: Literal["openai", "anthropic", "deepseek"] = "openai"
     llm_base_url: str | None = None
     llm_model_closer: str = "gpt-4.1-mini"
     llm_model_pm: str = "gpt-4.1"
     llm_api_key: str = ""
+    deepseek_api_key: str = ""
+
+    @property
+    def active_llm_key(self) -> str:
+        return self.llm_api_key or self.deepseek_api_key
+
+    @property
+    def uses_deepseek(self) -> bool:
+        return self.llm_provider == "deepseek" or (
+            not self.llm_api_key and bool(self.deepseek_api_key)
+        )
 
     admin_password: str = ""
     pilot_draft_only: bool = True
@@ -169,6 +181,7 @@ class CommissionRules(BaseModel):
 class Commissions(BaseModel):
     version: str
     currency: str
+    basis: Literal["cash_collected", "contract_value"] = "cash_collected"
     rules: CommissionRules
 
 

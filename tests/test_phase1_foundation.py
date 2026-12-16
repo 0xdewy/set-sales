@@ -6,11 +6,11 @@ from datetime import timedelta
 
 from sqlalchemy import inspect, text
 
-from sales_ai.config import Workspace
-from sales_ai.db.models import utcnow
-from sales_ai.db.session import init_db, make_engine
-from sales_ai.integrations.close_client import verify_close_webhook
-from sales_ai.integrations.fathom_client import verify_fathom_webhook
+from set_sails.config import Workspace
+from set_sails.db.models import utcnow
+from set_sails.db.session import init_db, make_engine
+from set_sails.integrations.close_client import verify_close_webhook
+from set_sails.integrations.fathom_client import verify_fathom_webhook
 from tests.conftest import REPO_WORKSPACE, meeting
 
 
@@ -30,10 +30,11 @@ def test_workspace_loaders_validate_repo_config():
     ws = Workspace(REPO_WORKSPACE)
     ws.validate()
     assert ws.roster.manager_ids == {"U09999999", "jordan_pm"}
-    assert ws.roster.rep("alex_rivera").close_user_id == "user_abc123"
+    assert ws.roster.rep("jordon_eggleston").close_user_id == "user_dvIiSWcGaEUwdQTi3Fbj4kWXdu6rZRsakybH2zcVMti"
     assert ws.workflows.no_show.buckets.ten_day.touch_offsets_days == [0, 3, 7]
     assert ws.commissions.rules.closed_won.tiers[-1].max_cents is None
-    assert {r.id for r in ws.matrix.resources} == {"res_roi_calc", "res_case_agency"}
+    ids = {r.id for r in ws.matrix.resources}
+    assert {"dea_curriculum_de", "dea_roi_50k_to_350k", "dea_trustpilot"} <= ids
 
 
 def test_close_hmac_verifier():

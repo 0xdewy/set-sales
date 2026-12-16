@@ -3,14 +3,14 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from sales_ai.approvals import queue
-from sales_ai.db.models import CommissionPayout, ScheduledJob, SentResource, utcnow
-from sales_ai.scheduler import run_due_jobs
-from sales_ai.schemas.webhooks import CloseEvent
-from sales_ai.workflows import revenue
-from sales_ai.workflows.no_show import handle_close_event
-from sales_ai.workflows.post_call import handle_call_outcome
-from sales_ai.workflows.resource_matcher import pick_resources
+from set_sails.approvals import queue
+from set_sails.db.models import CommissionPayout, ScheduledJob, SentResource, utcnow
+from set_sails.scheduler import run_due_jobs
+from set_sails.schemas.webhooks import CloseEvent
+from set_sails.workflows import revenue
+from set_sails.workflows.no_show import handle_close_event
+from set_sails.workflows.post_call import handle_call_outcome
+from set_sails.workflows.resource_matcher import pick_resources
 from tests.conftest import CARD, MANAGER_SLACK, REP_SLACK
 
 CLICK = {"meeting_id": "acti_meet1", "lead_id": "lead_1", "rep_slug": "alex_rivera"}
@@ -65,7 +65,7 @@ async def test_inbound_email_cancels_cadence(deps, direction, cancels):
     assert (left == []) is cancels
     if cancels:
         async with deps.sessions() as s:
-            from sales_ai.db.models import ApprovalItem
+            from set_sails.db.models import ApprovalItem
             item = await s.scalar(select(ApprovalItem).where(
                 ApprovalItem.idempotency_key == "email:lead_1:acti_in"))
         assert item.status == "pending"
@@ -73,12 +73,13 @@ async def test_inbound_email_cancels_cadence(deps, direction, cancels):
 
 async def test_resource_matcher_never_repeats_sent_resource(deps):
     picks = await pick_resources(deps, "lead_1", [CARD], "10_day_future_close")
-    assert picks[0].id == "res_roi_calc"
+    first_id = picks[0].id
+    assert first_id in {"dea_roi_50k_to_350k", "dea_test_triple_income", "dea_roi_chris_salary"}
     async with deps.sessions() as s:
-        s.add(SentResource(lead_id="lead_1", resource_id="res_roi_calc"))
+        s.add(SentResource(lead_id="lead_1", resource_id=first_id))
         await s.commit()
     picks = await pick_resources(deps, "lead_1", [CARD], "10_day_future_close")
-    assert [r.id for r in picks] == ["res_case_agency"]
+    assert first_id not in [r.id for r in picks] and len(picks) == 2
 
 
 async def test_revenue_role_separation_and_append_only_ledger(deps):

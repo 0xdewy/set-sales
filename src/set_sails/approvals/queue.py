@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from sales_ai.db.models import ApprovalItem, DraftDiff, FeedbackEvent, SentResource, utcnow
-from sales_ai.deps import Deps
-from sales_ai.integrations import slack_app
+from set_sails.db.models import ApprovalItem, DraftDiff, FeedbackEvent, SentResource, utcnow
+from set_sails.deps import Deps
+from set_sails.integrations import slack_app
 
 log = logging.getLogger(__name__)
 
@@ -60,12 +60,8 @@ async def enqueue(
     return item
 
 
-def _slack_ready(deps: Deps) -> bool:
-    return bool(deps.settings.slack_bot_token.removeprefix("xoxb-"))
-
-
 async def post_card(deps: Deps, item: ApprovalItem) -> None:
-    if not _slack_ready(deps):
+    if not deps.slack_ready:
         return
     channel = (deps.settings.slack_pm_channel_id if item.approver_role == "manager"
                else deps.ws.roster.rep(item.rep_slug).slack_user_id)
@@ -107,7 +103,7 @@ async def _finish(deps: Deps, item_id: str, **values) -> ApprovalItem:
         await s.execute(update(ApprovalItem).where(ApprovalItem.id == item_id).values(**values))
         await s.commit()
         item = await s.get(ApprovalItem, item_id)
-    if item.slack_channel and item.slack_ts and _slack_ready(deps):
+    if item.slack_channel and item.slack_ts and deps.slack_ready:
         await deps.slack.chat_update(
             channel=item.slack_channel, ts=item.slack_ts, text=item.summary,
             blocks=slack_app.decided_blocks(item))
@@ -136,7 +132,7 @@ async def approve_item(
 
 async def _execute(deps: Deps, item: ApprovalItem, payload: dict) -> dict:
     if item.action_type in REVENUE:
-        from sales_ai.workflows.revenue import execute_revenue
+        from set_sails.workflows.revenue import execute_revenue
 
         return await execute_revenue(deps, item, payload)
 
@@ -211,7 +207,7 @@ async def release_snoozed(deps: Deps, now: datetime | None = None) -> None:
             item.status = "pending"
         await s.commit()
     for item in items:
-        if item.slack_channel and item.slack_ts and _slack_ready(deps):
+        if item.slack_channel and item.slack_ts and deps.slack_ready:
             await deps.slack.chat_update(channel=item.slack_channel, ts=item.slack_ts,
                                          text=item.summary, blocks=slack_app.approval_blocks(item))
 

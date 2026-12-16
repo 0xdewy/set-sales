@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 
-from sales_ai.db.models import ScheduledJob, utcnow
-from sales_ai.deps import Deps
+from set_sails.db.models import ScheduledJob, utcnow
+from set_sails.deps import Deps
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -35,6 +35,16 @@ async def schedule_job(
         return job
 
 
+async def recover_stale_jobs(deps: Deps) -> int:
+    """Re-queue jobs left in `running` if the process crashed or restarted mid-run."""
+    async with deps.sessions() as s:
+        res = await s.execute(
+            update(ScheduledJob).where(ScheduledJob.status == "running").values(status="pending")
+        )
+        await s.commit()
+        return res.rowcount
+
+
 async def cancel_jobs(deps: Deps, *prefixes: str) -> int:
     async with deps.sessions() as s:
         n = 0
@@ -50,7 +60,7 @@ async def cancel_jobs(deps: Deps, *prefixes: str) -> int:
 
 
 async def _dispatch(deps: Deps, job: ScheduledJob) -> None:
-    from sales_ai.workflows import no_show, post_call, reporting, voice_learning
+    from set_sails.workflows import no_show, post_call, reporting, voice_learning
 
     handlers = {
         "post_call_check": post_call.run_post_call_check,
@@ -115,15 +125,19 @@ async def ensure_recurring_jobs(deps: Deps, now: datetime | None = None) -> None
         run += timedelta(days=1)
     day = run.date().isoformat()
     await schedule_job(deps, f"ceo_brief:{day}", "ceo_brief", run, {"report_date": day})
-    monday = (now + timedelta(days=(7 - now.weekday()) % 7 or 7)).replace(
+    days_until_monday = (7 - now.weekday()) % 7
+    monday = (now + timedelta(days=days_until_monday)).replace(
         hour=hour, minute=0, second=0, microsecond=0)
+    if monday <= now:
+        monday += timedelta(days=7)
     await schedule_job(deps, f"weekly_voice_diff:{monday.date()}", "weekly_voice_diff", monday, {})
 
 
 async def run_forever(deps: Deps) -> None:
-    from sales_ai.approvals.queue import release_snoozed
-    from sales_ai.workflows.post_call import expire_prompts, poll_meetings
+    from set_sails.approvals.queue import release_snoozed
+    from set_sails.workflows.post_call import expire_prompts, poll_meetings
 
+    await recover_stale_jobs(deps)
     last_poll = 0.0
     loop = asyncio.get_running_loop()
     while True:
@@ -134,7 +148,7 @@ async def run_forever(deps: Deps) -> None:
                 last_poll = loop.time()
             await expire_prompts(deps)
             await release_snoozed(deps)
-            if deps.settings.close_api_key or deps.settings.slack_bot_token.removeprefix("xoxb-"):
+            if deps.settings.close_api_key or deps.slack_ready:
                 await ensure_recurring_jobs(deps)
             await run_due_jobs(deps)
         except Exception:  # noqa: BLE001 - keep the loop alive; each failure is logged

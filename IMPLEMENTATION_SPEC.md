@@ -1,6 +1,6 @@
-# Sales AI Platform — Deep Implementation Specification
+# Set Sails Platform — Deep Implementation Specification
 
-This document is the complete engineering handoff for implementing the **Sales AI Platform** in `/home/user/code/sales_ai`. Follow every schema, invariant, endpoint, and acceptance test below without inventing parallel state stores or extra abstractions.
+This document is the complete engineering handoff for implementing the **Set Sails Platform** in `/home/user/code/set_sails`. Follow every schema, invariant, endpoint, and acceptance test below without inventing parallel state stores or extra abstractions.
 
 ---
 
@@ -24,7 +24,7 @@ This document is the complete engineering handoff for implementing the **Sales A
 ## 2. Repository Layout & Dependencies
 
 ```text
-/home/user/code/sales_ai/
+/home/user/code/set_sails/
 ├── pyproject.toml
 ├── .env.example
 ├── workspace/
@@ -41,9 +41,9 @@ This document is the complete engineering handoff for implementing the **Sales A
 │       └── _template/
 │           └── voice.md
 ├── data/
-│   └── sales_ai.db                # Gitignored SQLite database (WAL mode)
+│   └── set_sails.db                # Gitignored SQLite database (WAL mode)
 ├── src/
-│   └── sales_ai/
+│   └── set_sails/
 │       ├── __init__.py
 │       ├── config.py
 │       ├── main.py                # FastAPI app + lifespan + webhook routes
@@ -107,7 +107,7 @@ This document is the complete engineering handoff for implementing the **Sales A
 
 ### `.env.example`
 ```dotenv
-DATABASE_URL=sqlite+aiosqlite:///./data/sales_ai.db
+DATABASE_URL=sqlite+aiosqlite:///./data/set_sails.db
 WORKSPACE_DIR=./workspace
 
 # Close CRM
@@ -278,7 +278,7 @@ resources:
 
 ---
 
-## 4. Database Schema (`src/sales_ai/db/models.py`)
+## 4. Database Schema (`src/set_sails/db/models.py`)
 
 Use SQLite in WAL mode (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`) with SQLAlchemy 2.0 `DeclarativeBase`. All timestamps are timezone-aware UTC ISO-8601 (`DateTime(timezone=True)`). All monetary values are integers in **cents**.
 
@@ -363,7 +363,7 @@ Use SQLite in WAL mode (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`) with
 
 ## 5. External Integrations & Security
 
-### 5.1 Close CRM (`src/sales_ai/integrations/close_client.py`)
+### 5.1 Close CRM (`src/set_sails/integrations/close_client.py`)
 - **Base URL:** `https://api.close.com/api/v1`
 - **Auth:** HTTP Basic Auth with `username = CLOSE_API_KEY`, `password = ""`.
 - **Required Methods (Protocol `CloseClient` + `HttpCloseClient`; inject `FakeCloseClient` in tests):**
@@ -391,7 +391,7 @@ Use SQLite in WAL mode (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`) with
   Headers: `close-sig-timestamp`, `close-sig-hash`.
 - **Rate Limits:** Retry HTTP `429` and `5xx` up to 3 times honoring `Retry-After`.
 
-### 5.2 Fathom (`src/sales_ai/integrations/fathom_client.py`)
+### 5.2 Fathom (`src/set_sails/integrations/fathom_client.py`)
 - **Base URL:** `https://api.fathom.video/v1`, header `X-Api-Key: {FATHOM_API_KEY}`.
 - **Standard Webhooks Verification:**
   - Secret format: `whsec_<base64_key>`. Strip `whsec_`, base64-decode to bytes.
@@ -399,7 +399,7 @@ Use SQLite in WAL mode (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`) with
   - Compute HMAC-SHA256, base64-encode, compare against space-delimited `v1,<sig>` entries in `webhook-signature` header. Reject if `abs(now - int(webhook_timestamp)) > 300`.
 - **Transcript Retention:** Do **not** write raw transcript JSON to disk; Fathom retains the full recording and transcript at `fathom_url`. Store only `fathom_recording_id`, `fathom_url`, and the compacted `CallCard` in SQLite.
 
-### 5.3 Slack Bolt (`src/sales_ai/integrations/slack_app.py`)
+### 5.3 Slack Bolt (`src/set_sails/integrations/slack_app.py`)
 Run in Socket Mode (`SLACK_APP_TOKEN`) for dev or FastAPI Events route (`/slack/events`) for production.
 - **Exact Action IDs:**
   - Post-Call Prompt: `call_outcome:no_show`, `call_outcome:cancelled`, `call_outcome:rescheduled`, `call_outcome:happened` (button `value` = JSON `{"meeting_id": "...", "lead_id": "...", "rep_slug": "..."}`).
@@ -412,7 +412,7 @@ Run in Socket Mode (`SLACK_APP_TOKEN`) for dev or FastAPI Events route (`/slack/
 
 ## 6. Core Workflows & Exact State Transitions
 
-### 6.1 Post-Call Watcher (`src/sales_ai/workflows/post_call.py`)
+### 6.1 Post-Call Watcher (`src/set_sails/workflows/post_call.py`)
 1. Every `meeting_poll_interval_seconds` (120s), fetch Close meetings ending within `[now - 2h, now + 1h]`.
 2. For each meeting with an external attendee and matched `lead_id`, upsert `scheduled_jobs` with:
    - `dedupe_key = f"post_call:{meeting_id}"`
@@ -431,7 +431,7 @@ Run in Socket Mode (`SLACK_APP_TOKEN`) for dev or FastAPI Events route (`/slack/
    - Run `rep_agent.draft_post_call_followup(lead_id, call_card, next_call_booked)` -> enqueue `send_email` in `approval_items` (including `package_discussed` and `pricing_finances` in the recap) -> post Slack Approval Card.
    - **If `next_call_booked == True`:** Also schedule pre-call warmup touches (`booked_warmup` offsets in `workflows.yaml`) pulling fresh assets from `matrix.yaml` to maximize show rate.
 
-### 6.2 No-Show & Follow-Up Escalation (`src/sales_ai/workflows/no_show.py`)
+### 6.2 No-Show & Follow-Up Escalation (`src/set_sails/workflows/no_show.py`)
 Triggered immediately when rep clicks `call_outcome:no_show` (no second approval):
 1. Log Close Custom Activity (`no_show`) on `lead_id`.
 2. Read `cf_no_show_count` from Close Lead (default `0`), increment to `new_count`.
@@ -450,14 +450,14 @@ Triggered immediately when rep clicks `call_outcome:no_show` (no second approval
    - Update Close Lead custom fields and schedule `followup_touch` jobs from `workflows.yaml -> three_month`.
 7. **Auto-cancel & inbound reply drafting:** On Close webhooks `activity.meeting.created` (future meeting) OR `activity.email.created` / `activity.sms.created` **where `data.direction == "incoming"`**, cancel all pending `followup_touch` and `bucket_escalate` jobs for `lead_id`. For inbound messages, run `rep_agent` to draft a contextual reply into `approval_items` (Slack approval required before sending).
 
-### 6.3 Resource Matrix Matcher (`src/sales_ai/workflows/resource_matcher.py`)
+### 6.3 Resource Matrix Matcher (`src/set_sails/workflows/resource_matcher.py`)
 Deterministic pre-filter before calling LLM:
 1. Load `workspace/resources/matrix.yaml`.
 2. Query SQLite `sent_resources` for `lead_id` and exclude any already-sent `resource_id`.
 3. Score remaining resources: `+2` per exact tag match against Call Card `pains[]`, `+1` per match against `goals[]`, `+1` if current bucket/stage is in `stage_fit`.
 4. Pass top 2 scored resources to `rep_agent` prompt. When the email is approved and sent, insert `(lead_id, resource_id, utcnow())` into `sent_resources`.
 
-### 6.4 Revenue & Append-Only Commission Ledger (`src/sales_ai/workflows/revenue.py`)
+### 6.4 Revenue & Append-Only Commission Ledger (`src/set_sails/workflows/revenue.py`)
 1. Triggered via Slack slash command (`/deal deposit`, `/deal won`, `/deal clawback`) or MCP tool `record_deal_event`.
 2. Compute preview payout using `workspace/playbooks/commissions.yaml` (or negate original payout for `clawback`).
 3. Enqueue `log_deposit`, `log_closed_won`, or `log_clawback` in `approval_items` with `approver_role="manager"` and post the card to `SLACK_PM_CHANNEL_ID` (idempotency key: `rev:{event_type}:{lead_id}:{opportunity_id}:{amount_cents}`).
@@ -468,7 +468,7 @@ Deterministic pre-filter before calling LLM:
    - Emit event to `TrackerExporter` hook (pluggable adapter for management's existing closer/commission tracker once target tool is confirmed).
    - Cancel any pending follow-up cadence jobs for `lead_id`.
 
-### 6.5 Approval Queue Executor (`src/sales_ai/approvals/queue.py`)
+### 6.5 Approval Queue Executor (`src/set_sails/approvals/queue.py`)
 Atomic claim pattern prevents double-clicks and enforces role separation:
 ```python
 async def approve_item(db, item_id: str, actor: str, edited_payload: dict | None = None) -> ApprovalItem:
@@ -495,7 +495,7 @@ async def approve_item(db, item_id: str, actor: str, edited_payload: dict | None
 
 ---
 
-## 7. LLM Contracts & Prompts (`src/sales_ai/integrations/llm_client.py`)
+## 7. LLM Contracts & Prompts (`src/set_sails/integrations/llm_client.py`)
 
 ### 7.1 Call Card Schema (`schemas/call_card.py`)
 ```python
@@ -519,7 +519,7 @@ class CallCardSchema(BaseModel):
 
 ---
 
-## 8. MCP Server Specification (`src/sales_ai/mcp_server/server.py`)
+## 8. MCP Server Specification (`src/set_sails/mcp_server/server.py`)
 
 Expose stdio + Streamable HTTP MCP transport so Antigravity, Claude, and OpenAI clients share the exact same backend and approval queue:
 
@@ -535,7 +535,7 @@ Expose stdio + Streamable HTTP MCP transport so Antigravity, Claude, and OpenAI 
 
 ---
 
-## 9. FastAPI Routes (`src/sales_ai/main.py`)
+## 9. FastAPI Routes (`src/set_sails/main.py`)
 
 - `GET /health` -> `{"status": "ok"}`
 - `POST /webhooks/close` -> verifies HMAC (`close-sig-timestamp`, `close-sig-hash`), deduplicates in `webhook_events`, dispatches `activity.meeting.*`, `activity.email.created`, `opportunity.updated`.

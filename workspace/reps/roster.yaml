@@ -4,13 +4,13 @@ managers:
     slack_user_id: U09999999
 
 reps:
-  - slug: alex_rivera
-    name: Alex Rivera
-    email: alex@company.com
-    close_user_id: user_abc123
-    slack_user_id: U01234567
-    timezone: America/New_York
+  - slug: jordon_eggleston
+    name: Jordon Eggleston
+    email: jordon@dataengineeracademy.com
+    close_user_id: user_dvIiSWcGaEUwdQTi3Fbj4kWXdu6rZRsakybH2zcVMti
+    slack_user_id: ""
+    timezone: America/Los_Angeles
     eod_hour_local: 17
-    voice_file: reps/alex_rivera/voice.md
+    voice_file: reps/jordon_eggleston/voice.md
     pilot_draft_only: true
     active: true

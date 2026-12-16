@@ -1,8 +1,8 @@
 """Password-protected Admin & Executive Dashboard (`/admin`).
 
 Provides:
-- CEO & EOD Reports (CEO daily briefs, closer EOD scorecards, commission ledger, pipeline buckets)
-- Guided Setup (1-click Slack App Manifest, Close auto-discovery, Fathom test, Pilot mode toggle)
+- Overview / Reports (CEO daily briefs, closer EOD scorecards, commission ledger, pipeline buckets)
+- Guided Connections (1-click Slack App Manifest, Close auto-discovery, Fathom webhook copy, AI presets)
 - Team Onboarding (1-click import from Close + Slack matched by email, toggles, voice.md)
 - Approvals & Live AI Sandbox (inline edit/approve/reject/snooze + sample call tester)
 - Playbooks (Close ID dropdown mapper + validated YAML/Markdown editors)
@@ -21,26 +21,28 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import parse_qs, quote
+from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
-from sales_ai.approvals import queue
-from sales_ai.compaction.pipeline import compact
-from sales_ai.config import Commissions, Manager, Matrix, Rep, Roster, Workflows
-from sales_ai.db.models import ApprovalItem, CommissionPayout, EodReport, ScheduledJob, utcnow
-from sales_ai.deps import Deps
-from sales_ai.env_store import mask_secret, update_env
-from sales_ai.schemas.webhooks import FathomMeeting
-from sales_ai.workflows import reporting
+from set_sails.admin_assets import APP_JS, CSS, ICONS
+from set_sails.approvals import queue
+from set_sails.compaction.pipeline import compact
+from set_sails.config import Commissions, Manager, Matrix, Rep, Roster, Workflows
+from set_sails.db.models import ApprovalItem, CommissionPayout, EodReport, ScheduledJob, utcnow
+from set_sails.deps import Deps
+from set_sails.env_store import mask_secret, update_env
+from set_sails.schemas.webhooks import FathomMeeting
+from set_sails.workflows import reporting
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 STATIC_FILES = [
     ("playbooks/workflows.yaml", "Workflows & Close IDs", Workflows),
     ("playbooks/commissions.yaml", "Commission Rules", Commissions),
+    ("playbooks/products.md", "Product Knowledge (Packages)", None),
     ("resources/matrix.yaml", "Resource Matrix", Matrix),
     ("skills/message_writing.md", "Skill: Message Writing", None),
     ("skills/resource_picking.md", "Skill: Resource Picking", None),
@@ -52,58 +54,25 @@ SAMPLE_TRANSCRIPT = [
     {"timestamp": "00:00:12", "speaker": {"display_name": "Closer"},
      "text": "Thanks for hopping on Sam. What made you book this call today?"},
     {"timestamp": "00:00:25", "speaker": {"display_name": "Sam"},
-     "text": "Honestly I am still closing every deal myself and our revenue is unpredictable."},
+     "text": "I am a Data Analyst at $85k and keep getting ghosted on Data Engineer roles."},
     {"timestamp": "00:01:10", "speaker": {"display_name": "Closer"},
-     "text": "Got it. Our Growth package is $6,000 total, $1,500 deposit today and $1,500 over 3 months."},
+     "text": "Got it. Our Gold DE + AI bundle is $30,000 ($22,500 without AI), with 1:1 SMEs, Job Apply, and our 20-interview guarantee."},
     {"timestamp": "00:01:30", "speaker": {"display_name": "Sam"},
-     "text": "Price feels steep right now, I need to see how fast we make it back before committing."},
+     "text": "Price feels steep right now, I need to see the ROI math before committing."},
     {"timestamp": "00:01:55", "speaker": {"display_name": "Closer"},
      "text": "Totally fair. Let me send you our 3-minute ROI breakdown and we can reconnect Thursday."},
 ]
 
-CSS = """
-:root{--bg:#f4f6f9;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#2563eb;--ok:#166534;--okbg:#dcfce7;--warn:#92400e;--warnbg:#fef3c7;--err:#991b1b;--errbg:#fee2e2}
-*{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:1160px;margin:0 auto;padding:24px;color:var(--ink);background:var(--bg);line-height:1.45}
-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 20px;margin-bottom:20px}
-.brand{display:flex;align-items:center;gap:10px}
-.brand h1{font-size:18px;margin:0;letter-spacing:-0.01em}
-nav{display:flex;flex-wrap:wrap;gap:6px}
-nav a{padding:7px 12px;border-radius:8px;text-decoration:none;color:var(--muted);font-weight:500;font-size:14px}
-nav a:hover{background:#f1f5f9;color:var(--ink)}
-nav a.active{background:var(--ink);color:#fff}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
-.card h2{font-size:16px;margin:0 0 10px}
-.card h3{font-size:14px;margin:14px 0 8px;color:#334155}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
-.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.kpi .label{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.03em}
-.kpi .val{font-size:24px;font-weight:700;margin-top:4px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px}
-input,select,textarea{width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-size:14px;background:#fff}
-textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;min-height:320px}
-textarea.sm{min-height:110px;font-family:inherit}
-button,.btn{display:inline-block;background:var(--ink);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500;font-size:13px;text-decoration:none}
-button.primary,.btn.primary{background:var(--accent)}
-button.secondary,.btn.secondary{background:#e2e8f0;color:var(--ink)}
-button.danger{background:#dc2626}
-button.sm,.btn.sm{padding:5px 10px;font-size:12px}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.03em}
-.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:#e2e8f0;color:#334155}
-.pill.ok{background:var(--okbg);color:var(--ok)}
-.pill.warn{background:var(--warnbg);color:var(--warn)}
-.pill.err{background:var(--errbg);color:var(--err)}
-.msg{padding:11px 14px;border-radius:10px;margin-bottom:14px;font-size:14px;font-weight:500}
-.msg.ok{background:var(--okbg);color:var(--ok)}
-.msg.err{background:var(--errbg);color:var(--err)}
-pre{background:#f8fafc;border:1px solid var(--line);padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;white-space:pre-wrap;margin:6px 0}
-.muted{color:var(--muted);font-size:13px}
-details summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent)}
-"""
+AI_PRESETS = [
+    ("DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat", "deepseek-chat",
+     "https://platform.deepseek.com/api_keys"),
+    ("OpenAI", "openai", "", "gpt-4.1-mini", "gpt-4.1",
+     "https://platform.openai.com/api-keys"),
+    ("Anthropic", "anthropic", "", "claude-sonnet-4-20250514", "claude-sonnet-4-20250514",
+     "https://console.anthropic.com/settings/keys"),
+    ("OpenRouter", "openai", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", "openai/gpt-4.1",
+     "https://openrouter.ai/keys"),
+]
 
 
 def _esc(s: object) -> str:
@@ -115,10 +84,41 @@ def _usd(cents: int) -> str:
     return f"{sign}${abs(cents) / 100:,.2f}"
 
 
+def _initials(name: str) -> str:
+    parts = [p for p in name.strip().split() if p]
+    if not parts:
+        return "?"
+    return (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
+
+
 def _base_url(request: Request) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "sales.dewy.ch"
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or "sales.dewy.ch"
+    ).split(",")[0].strip()
     return f"{proto}://{host}".rstrip("/")
+
+
+def _safe_next(raw: str) -> str:
+    if raw and raw.startswith("/admin") and not raw.startswith("//"):
+        return raw
+    return "/admin"
+
+
+def _secret_input(name: str, label: str, current: str, placeholder: str) -> str:
+    configured = bool(current)
+    masked = mask_secret(current)
+    hint_cls = "hint ok" if configured else "hint"
+    return (
+        f'<div class="field">'
+        f'<label>{label}<span class="{hint_cls}">{_esc(masked)}</span></label>'
+        f'<div class="input-wrap">'
+        f'<input name="{name}" type="password" placeholder="{_esc(placeholder)}" autocomplete="off">'
+        f'<button type="button" class="eye-btn" data-toggle-pw>Show</button>'
+        f"</div></div>"
+    )
 
 
 def slack_manifest_yaml(base_url: str) -> str:
@@ -157,7 +157,7 @@ settings:
 """
 
 
-SESSION_COOKIE = "sales_ai_session"
+SESSION_COOKIE = "set_sails_session"
 SESSION_TTL_SECONDS = 7 * 86400
 AUTH_WINDOW_SECONDS = 300
 AUTH_MAX_FAILURES = 10
@@ -221,18 +221,30 @@ def _is_authenticated(request: Request, password: str) -> bool:
     return False
 
 
+def _same_origin_url(candidate: str, base: str) -> bool:
+    cand = candidate.rstrip("/")
+    if cand == base:
+        return True
+    # Allow TLS-terminating reverse proxies where upstream omits X-Forwarded-Proto
+    cp, bp = urlparse(cand), urlparse(base)
+    return cp.scheme == "https" and bool(cp.netloc) and cp.netloc == bp.netloc
+
+
 def _check_same_origin(request: Request) -> None:
     sfs = request.headers.get("sec-fetch-site", "").lower()
     if sfs and sfs not in ("same-origin", "none"):
         raise HTTPException(403, "Cross-site request blocked")
     base = _base_url(request)
     origin = request.headers.get("origin", "").rstrip("/")
-    if origin and origin != base:
+    if origin and not _same_origin_url(origin, base):
         raise HTTPException(403, "Origin mismatch")
     if not origin:
         referer = request.headers.get("referer", "")
-        if referer and not referer.startswith(base + "/") and referer != base:
-            raise HTTPException(403, "Referer mismatch")
+        if referer:
+            rp = urlparse(referer)
+            ref_origin = f"{rp.scheme}://{rp.netloc}" if rp.scheme and rp.netloc else ""
+            if not ref_origin or not _same_origin_url(ref_origin, base):
+                raise HTTPException(403, "Referer mismatch")
 
 
 def check_admin_auth(request: Request, password: str, allow_empty: bool = False) -> None:
@@ -247,7 +259,7 @@ def check_admin_auth(request: Request, password: str, allow_empty: bool = False)
         return
     if request.headers.get("authorization") or request.cookies.get(SESSION_COOKIE):
         _record_auth_failure(request)
-    raise HTTPException(401, "Admin auth required", headers={"WWW-Authenticate": 'Basic realm="Sales AI Admin"'})
+    raise HTTPException(401, "Admin auth required", headers={"WWW-Authenticate": 'Basic realm="Set Sails Admin"'})
 
 
 async def _form(request: Request) -> dict[str, str]:
@@ -278,34 +290,46 @@ def _slugify(text: str) -> str:
     return s[:36] or "closer"
 
 
-def _page(deps: Deps, tab: str, body: str, msg: str = "", err: str = "") -> HTMLResponse:
+def _page(deps: Deps, tab: str, body: str, msg: str = "", err: str = "", pending_count: int = 0) -> HTMLResponse:
     s = deps.settings
-    pilot = ('<span class="pill warn">PILOT DRAFT-ONLY</span>' if s.pilot_draft_only
-             else '<span class="pill ok">LIVE SENDS ON</span>')
+    pilot = (
+        '<span class="pill warn"><span class="dot warn"></span>Draft-Only Pilot</span>'
+        if s.pilot_draft_only
+        else '<span class="pill ok"><span class="dot ok"></span>Live Sends On</span>'
+    )
     tabs = [
-        ("reports", "CEO & EOD Reports"),
-        ("setup", "Setup"),
+        ("reports", "Overview"),
+        ("setup", "Connections"),
         ("team", "Team"),
         ("approvals", "Approvals"),
         ("playbooks", "Playbooks"),
     ]
-    nav = "".join(
-        f'<a href="/admin?tab={k}" class="{"active" if tab == k else ""}">{label}</a>'
-        for k, label in tabs
-    )
+    nav_parts = []
+    for k, label in tabs:
+        badge = f'<span class="badge">{pending_count}</span>' if k == "approvals" and pending_count > 0 else ""
+        cls = "active" if tab == k else ""
+        nav_parts.append(f'<a href="/admin?tab={k}" class="{cls}">{ICONS[k]}{label}{badge}</a>')
+    nav = "".join(nav_parts)
     banner = ""
     if msg:
-        banner += f'<div class="msg ok">{_esc(msg)}</div>'
+        banner += f'<div class="msg ok">{ICONS["check"]}<span>{_esc(msg)}</span></div>'
     if err:
-        banner += f'<div class="msg err">{_esc(err)}</div>'
-    doc = f"""<!doctype html><html><head><meta charset="utf-8">
+        banner += f'<div class="msg err"><span>{_esc(err)}</span></div>'
+    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Closer Co-Pilot</title><style>{CSS}</style></head><body>
-<header>
-  <div class="brand"><h1>Closer Co-Pilot</h1>{pilot}</div>
+<title>Closer Co-Pilot</title><style>{CSS}</style>
+<script src="/admin/app.js" defer></script></head><body>
+<div class="shell">
+<header class="topbar">
+  <a class="brand" href="/admin">
+    <span class="brand-mark">{ICONS["logo"]}</span>
+    <h1>Closer Co-Pilot</h1>
+    {pilot}
+  </a>
   <nav>{nav}<form method="post" action="/admin/logout" style="display:inline;margin-left:6px"><button class="secondary sm" type="submit">Sign Out</button></form></nav>
 </header>
-{banner}{body}</body></html>"""
+{banner}{body}
+</div></body></html>"""
     return HTMLResponse(doc)
 
 
@@ -346,14 +370,14 @@ async def _render_reports(deps: Deps, selected_date: str | None) -> str:
 
     active_brief = next((b for b in briefs if b.report_date == report_date), None)
     date_links = " ".join(
-        f'<a class="pill" style="text-decoration:none;{"background:#0f172a;color:#fff" if b.report_date == report_date else ""}" '
+        f'<a class="pill {"active" if b.report_date == report_date else ""}" '
         f'href="/admin?tab=reports&date={quote(b.report_date)}">{_esc(b.report_date)}</a>'
         for b in briefs
     )
     brief_html = (
         f'<pre>{_esc(active_brief.notes_text or "Empty brief")}</pre>'
         if active_brief else
-        '<p class="muted">No CEO brief generated for this date yet. Click "Generate Brief Now" to build one from live Close + SQLite data.</p>'
+        '<div class="empty">No CEO brief for this date yet. Click <b>Generate Brief Now</b> to build one from live data.</div>'
     )
 
     eod_rows = "".join(
@@ -375,40 +399,40 @@ async def _render_reports(deps: Deps, selected_date: str | None) -> str:
         for p in payouts
     )
     bucket_pills = " ".join(
-        f'<span class="pill">{_esc(k.replace("_", " "))}: <b>{len(v)}</b></span>'
+        f'<span class="pill">{_esc(k.replace("_", " ").title())}: <b>{len(v)}</b></span>'
         for k, v in sorted(buckets.items())
     ) or '<span class="muted">No active follow-up cadences yet.</span>'
 
     return f"""
 <div class="kpis">
-  <div class="kpi"><div class="label">Closed Won</div><div class="val">{_usd(won_cents)}</div></div>
+  <div class="kpi ok"><div class="label">Closed Won</div><div class="val">{_usd(won_cents)}</div></div>
   <div class="kpi"><div class="label">Deposits</div><div class="val">{_usd(deposits_cents)}</div></div>
   <div class="kpi"><div class="label">Clawbacks</div><div class="val">{_usd(clawback_cents)}</div></div>
   <div class="kpi"><div class="label">Net Commissions</div><div class="val">{_usd(net_payouts)}</div></div>
-  <div class="kpi"><div class="label">Pending Approvals</div><div class="val">{pending_count}</div></div>
+  <div class="kpi accent"><div class="label">Pending Approvals</div><div class="val">{pending_count}</div></div>
 </div>
 <div class="card">
-  <div class="row" style="justify-content:space-between;margin-bottom:10px">
-    <div><h2 style="margin:0">CEO Daily Brief ({_esc(report_date)})</h2><div style="margin-top:6px">{date_links}</div></div>
-    <form method="post" action="/admin/generate-brief"><button class="primary" type="submit">Generate Brief Now</button></form>
+  <div class="card-head">
+    <div><h2>CEO Daily Brief ({_esc(report_date)})</h2><div class="row" style="margin-top:8px">{date_links}</div></div>
+    <form method="post" action="/admin/generate-brief"><button class="primary" type="submit" data-busy="Generating...">Generate Brief Now</button></form>
   </div>
   {brief_html}
 </div>
 <div class="card">
-  <h2>Follow-Up Pipeline Buckets</h2>
+  <div class="card-head"><h2>Follow-Up Pipeline Buckets</h2></div>
   <div class="row">{bucket_pills}</div>
 </div>
 <div class="card">
-  <h2>Closer EOD Scorecards ({_esc(report_date)})</h2>
+  <div class="card-head"><h2>Closer EOD Scorecards ({_esc(report_date)})</h2></div>
   <table><thead><tr>
     <th>Closer</th><th>Booked</th><th>Completed</th><th>Canceled</th><th>Call Cards</th><th>Sent</th><th>Pending</th><th>Rep Note</th>
-  </tr></thead><tbody>{eod_rows or '<tr><td colspan="8" class="muted">No EOD scorecards recorded for this date yet.</td></tr>'}</tbody></table>
+  </tr></thead><tbody>{eod_rows or '<tr><td colspan="8" class="empty">No EOD scorecards recorded for this date yet.</td></tr>'}</tbody></table>
 </div>
 <div class="card">
-  <h2>Commission Ledger (Append-Only)</h2>
+  <div class="card-head"><h2>Commission Ledger</h2></div>
   <table><thead><tr>
     <th>Date</th><th>Closer</th><th>Lead</th><th>Event</th><th>Deal</th><th>Rate</th><th>Payout</th><th>Status</th>
-  </tr></thead><tbody>{payout_rows or '<tr><td colspan="8" class="muted">No commission payouts recorded yet.</td></tr>'}</tbody></table>
+  </tr></thead><tbody>{payout_rows or '<tr><td colspan="8" class="empty">No commission payouts recorded yet.</td></tr>'}</tbody></table>
 </div>"""
 
 
@@ -421,12 +445,20 @@ async def _render_setup(deps: Deps, request: Request) -> str:
     slack_ok = bool(s.slack_bot_token.removeprefix("xoxb-") and s.slack_signing_secret)
     close_ok = bool(s.close_api_key)
     fathom_ok = bool(s.fathom_api_key)
-    llm_ok = bool(s.llm_api_key)
+    llm_ok = bool(s.active_llm_key)
+    done_count = sum([slack_ok, close_ok, fathom_ok, llm_ok])
+    pct = int(done_count * 100 / 4)
 
     def badge(ok: bool, label_ok: str = "Connected", label_no: str = "Needs setup") -> str:
-        return f'<span class="pill {"ok" if ok else "warn"}">{label_ok if ok else label_no}</span>'
+        if ok:
+            return f'<span class="pill ok">{ICONS["check"]}{label_ok}</span>'
+        return f'<span class="pill warn">{label_no}</span>'
 
-    # Fetch live Slack channels for dropdowns when Slack is connected
+    def step_badge(num: int, ok: bool) -> str:
+        if ok:
+            return f'<span class="step-num done">{ICONS["check"]}</span>'
+        return f'<span class="step-num">{num}</span>'
+
     channels: list[tuple[str, str]] = []
     if slack_ok:
         try:
@@ -435,98 +467,224 @@ async def _render_setup(deps: Deps, request: Request) -> str:
         except Exception:
             channels = []
 
-    def ch_select(name: str, current: str) -> str:
+    def ch_select(name: str, label: str, current: str) -> str:
         if not channels:
-            return f'<input name="{name}" value="{_esc(current)}" placeholder="C01234567 (save Slack token to load dropdown)">'
-        opts = ['<option value="">-- Select channel --</option>']
-        for cid, label in channels:
+            return (
+                f'<div class="field"><label>{label}</label>'
+                f'<input name="{name}" value="{_esc(current)}" placeholder="Connect Slack first to pick from a dropdown"></div>'
+            )
+        opts = ['<option value="">-- Select a Slack channel --</option>']
+        for cid, ch_label in channels:
             sel = " selected" if cid == current else ""
-            opts.append(f'<option value="{_esc(cid)}"{sel}>{_esc(label)} ({_esc(cid)})</option>')
-        return f'<select name="{name}">{"".join(opts)}</select>'
+            opts.append(f'<option value="{_esc(cid)}"{sel}>{_esc(ch_label)}</option>')
+        return f'<div class="field"><label>{label}</label><select name="{name}">{"".join(opts)}</select></div>'
+
+    preset_btns = "".join(
+        f'<button type="button" class="secondary sm" data-ai-preset '
+        f'data-provider="{prov}" data-base-url="{url}" data-closer="{mc}" data-pm="{mp}">{name}</button>'
+        for name, prov, url, mc, mp, _ in AI_PRESETS
+    )
+    preset_links = "".join(
+        f'<li><b>{name}:</b> <a href="{key_url}" target="_blank" rel="noopener">Open {name} API Keys {ICONS["ext"]}</a></li>'
+        for name, _, _, _, _, key_url in AI_PRESETS
+    )
+    fathom_hook_url = f"{base}/webhooks/fathom"
+    close_hook_url = f"{base}/webhooks/close"
 
     return f"""
-<div class="card">
-  <h2>Setup Checklist</h2>
-  <div class="row">
-    <div>1. Slack Bot {badge(slack_ok)}</div>
-    <div>2. Close CRM {badge(close_ok)}</div>
-    <div>3. Fathom {badge(fathom_ok)}</div>
-    <div>4. AI Model ({_esc(s.llm_model_closer)}) {badge(llm_ok)}</div>
+<div class="card hero">
+  <div class="card-head">
+    <div>
+      <h2>Connect Your Tools</h2>
+      <p class="sub">Follow the 4 quick steps below. Every link opens the exact settings page where you copy your key.</p>
+    </div>
+    <span class="pill {"ok" if done_count == 4 else "warn"}">{done_count} of 4 connected</span>
+  </div>
+  <div class="progress-track"><div class="progress-fill" style="width:{pct}%"></div></div>
+  <div class="step-chips">
+    <a class="step-chip {"done" if slack_ok else ""}" href="#step-slack">{ICONS["check"] if slack_ok else "1."} Slack</a>
+    <a class="step-chip {"done" if close_ok else ""}" href="#step-close">{ICONS["check"] if close_ok else "2."} Close CRM</a>
+    <a class="step-chip {"done" if fathom_ok else ""}" href="#step-fathom">{ICONS["check"] if fathom_ok else "3."} Fathom</a>
+    <a class="step-chip {"done" if llm_ok else ""}" href="#step-ai">{ICONS["check"] if llm_ok else "4."} AI Model</a>
   </div>
 </div>
 
-<div class="card">
-  <h2>1. Connect Slack Bot (2-Minute Setup) {badge(slack_ok)}</h2>
-  <p class="muted">Click the button below to create the pre-configured Slack app in your workspace. Then install it and paste the Bot Token and Signing Secret here.</p>
-  <p><a class="btn primary" href="{manifest_url}" target="_blank" rel="noopener">1-Click Create Slack App from Manifest</a></p>
+<div class="card" id="step-slack">
+  <div class="card-head">
+    <div>
+      <h2>{step_badge(1, slack_ok)} Connect Slack</h2>
+      <p class="sub">Sends post-call follow-up drafts to your closers and daily briefs to leadership.</p>
+    </div>
+    {badge(slack_ok)}
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <a class="btn primary" href="{manifest_url}" target="_blank" rel="noopener">1-Click Create Slack App {ICONS["ext"]}</a>
+    <a class="btn secondary" href="https://api.slack.com/apps" target="_blank" rel="noopener">Open Existing Slack Apps {ICONS["ext"]}</a>
+  </div>
+  <details class="guide">
+    <summary>{ICONS["help"]} Where do I find my Slack keys?</summary>
+    <ol>
+      <li>Click <b>1-Click Create Slack App</b> above, choose your workspace, and click <b>Create</b>.</li>
+      <li>Click <b>Install to Workspace</b> and approve permissions.</li>
+      <li>Open <b>OAuth &amp; Permissions</b> in the left sidebar and copy <b>Bot User OAuth Token</b> (starts with <code>xoxb-</code>).</li>
+      <li>Open <b>Basic Information</b> &rarr; <b>App Credentials</b> &rarr; click <b>Show</b> next to <b>Signing Secret</b> and copy it.</li>
+      <li>Paste both below and click <b>Save &amp; Test Slack</b>. Then pick your CEO and Manager channels from the dropdowns.</li>
+    </ol>
+  </details>
   <form method="post" action="/admin/setup/slack">
     <div class="grid">
-      <div><label>Bot User OAuth Token ({_esc(mask_secret(s.slack_bot_token))})</label>
-        <input name="slack_bot_token" type="password" placeholder="xoxb-... (leave blank to keep current)"></div>
-      <div><label>Signing Secret ({_esc(mask_secret(s.slack_signing_secret))})</label>
-        <input name="slack_signing_secret" type="password" placeholder="Leave blank to keep current"></div>
-      <div><label>CEO Daily Brief Channel</label>{ch_select("slack_ceo_channel_id", s.slack_ceo_channel_id)}</div>
-      <div><label>Manager / PM Approvals Channel</label>{ch_select("slack_pm_channel_id", s.slack_pm_channel_id)}</div>
+      {_secret_input("slack_bot_token", "Bot User OAuth Token", s.slack_bot_token, "xoxb-... (leave blank to keep current)")}
+      {_secret_input("slack_signing_secret", "Signing Secret", s.slack_signing_secret, "Paste signing secret (leave blank to keep current)")}
+      {ch_select("slack_ceo_channel_id", "CEO Daily Brief Channel", s.slack_ceo_channel_id)}
+      {ch_select("slack_pm_channel_id", "Manager Approvals Channel", s.slack_pm_channel_id)}
     </div>
-    <p class="row" style="margin-top:12px">
-      <button type="submit">Save &amp; Test Slack</button>
-    </p>
+    <div class="action-bar">
+      <button class="primary" type="submit" data-busy="Testing Slack...">Save &amp; Test Slack</button>
+    </div>
   </form>
-  <details style="margin-top:10px"><summary>View Slack Manifest YAML</summary><pre>{_esc(manifest)}</pre></details>
+  <details class="guide" style="margin-top:12px;margin-bottom:0">
+    <summary>Advanced: View Slack App Manifest YAML</summary>
+    <div style="margin-top:8px">
+      <button type="button" class="secondary xs" data-copy="{_esc(manifest)}">{ICONS["copy"]} Copy Manifest</button>
+      <pre>{_esc(manifest)}</pre>
+    </div>
+  </details>
 </div>
 
-<div class="card">
-  <h2>2. Connect Close CRM {badge(close_ok)}</h2>
-  <p class="muted">Paste a Close API key (Settings &rarr; Developer &rarr; API Keys). We automatically detect your Org ID, users, statuses, and custom fields.</p>
+<div class="card" id="step-close">
+  <div class="card-head">
+    <div>
+      <h2>{step_badge(2, close_ok)} Connect Close CRM</h2>
+      <p class="sub">Reads leads and meetings, and sends approved follow-up emails and texts.</p>
+    </div>
+    {badge(close_ok)}
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <a class="btn soft" href="https://app.close.com/settings/api/" target="_blank" rel="noopener">Open Close API Keys {ICONS["ext"]}</a>
+  </div>
+  <details class="guide">
+    <summary>{ICONS["help"]} Where do I find my Close API key?</summary>
+    <ol>
+      <li>Click <b>Open Close API Keys</b> above (or open Close &rarr; <b>Settings &rarr; Developer &rarr; API Keys</b>).</li>
+      <li>Click <b>+ New API Key</b>, name it <code>Closer Co-Pilot</code>, and copy the key (starts with <code>api_</code>).</li>
+      <li>Paste it below and click <b>Save &amp; Test Close</b> — your Org ID fills in automatically.</li>
+      <li>Click the two 1-click buttons at the bottom to register webhooks and create follow-up fields in Close.</li>
+    </ol>
+  </details>
   <form method="post" action="/admin/setup/close">
     <div class="grid">
-      <div><label>Close API Key ({_esc(mask_secret(s.close_api_key))})</label>
-        <input name="close_api_key" type="password" placeholder="api_... (leave blank to keep current)"></div>
-      <div><label>Close Org ID (auto-detected)</label>
-        <input name="close_org_id" value="{_esc(s.close_org_id)}" placeholder="orga_..."></div>
-      <div><label>Close Webhook Secret ({_esc(mask_secret(s.close_webhook_secret))})</label>
-        <input name="close_webhook_secret" type="password" placeholder="Auto-filled when you register webhook"></div>
+      {_secret_input("close_api_key", "Close API Key", s.close_api_key, "api_... (leave blank to keep current)")}
+      <div class="field">
+        <label>Close Org ID <span class="hint">Auto-detected</span></label>
+        <input name="close_org_id" value="{_esc(s.close_org_id)}" placeholder="orga_... (fills automatically)">
+      </div>
+      {_secret_input("close_webhook_secret", "Webhook Secret", s.close_webhook_secret, "Auto-filled by 1-click button below")}
     </div>
-    <p class="row" style="margin-top:12px"><button type="submit">Save &amp; Test Close</button></p>
+    <div class="action-bar">
+      <button class="primary" type="submit" data-busy="Testing Close...">Save &amp; Test Close</button>
+    </div>
   </form>
-  <div class="row" style="margin-top:10px">
+  <div class="action-bar">
     <form method="post" action="/admin/setup/close-webhook">
-      <button class="secondary" type="submit">{"Re-register" if s.close_webhook_secret else "1-Click Register"} Close Webhook ({_esc(base)}/webhooks/close)</button>
+      <button class="secondary" type="submit" data-busy="Registering...">{"Re-register" if s.close_webhook_secret else "1-Click Register"} Close Webhook</button>
     </form>
-    {badge(bool(s.close_webhook_secret), "Webhook Registered", "Webhook Not Set")}
+    {badge(bool(s.close_webhook_secret), "Webhook Active", "Webhook Not Set")}
     <form method="post" action="/admin/setup/close-fields">
-      <button class="secondary" type="submit">1-Click Create Missing Follow-Up Fields in Close</button>
+      <button class="secondary" type="submit" data-busy="Creating fields...">1-Click Create Follow-Up Fields in Close</button>
     </form>
+    <button type="button" class="secondary xs" data-copy="{_esc(close_hook_url)}">{ICONS["copy"]} Copy Webhook URL</button>
   </div>
 </div>
 
-<div class="card">
-  <h2>3. Connect Fathom {badge(fathom_ok)}</h2>
-  <p class="muted">In Fathom Settings &rarr; API / Webhooks, create a webhook for <b>New Meeting Content Ready</b> pointing to: <code>{_esc(base)}/webhooks/fathom</code></p>
+<div class="card" id="step-fathom">
+  <div class="card-head">
+    <div>
+      <h2>{step_badge(3, fathom_ok)} Connect Fathom</h2>
+      <p class="sub">Sends call transcripts automatically as soon as a sales call ends.</p>
+    </div>
+    {badge(fathom_ok)}
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <a class="btn soft" href="https://fathom.video/customize" target="_blank" rel="noopener">Open Fathom Settings {ICONS["ext"]}</a>
+    <a class="btn secondary" href="https://developers.fathom.ai/" target="_blank" rel="noopener">Fathom API Docs {ICONS["ext"]}</a>
+  </div>
+  <div class="copy-box">
+    <div><span class="muted" style="font-size:12px;display:block">Your Fathom Webhook URL (paste this in Fathom):</span><code>{_esc(fathom_hook_url)}</code></div>
+    <button type="button" class="secondary sm" data-copy="{_esc(fathom_hook_url)}">{ICONS["copy"]} Copy URL</button>
+  </div>
+  <details class="guide">
+    <summary>{ICONS["help"]} Where do I find my Fathom keys?</summary>
+    <ol>
+      <li>Click <b>Open Fathom Settings</b> above and open <b>API Access</b>.</li>
+      <li>Generate an <b>API Key</b> and paste it below.</li>
+      <li>Under <b>Webhooks</b>, add a webhook for <b>New Meeting Content Ready</b>.</li>
+      <li>Paste the Webhook URL copied from above, then copy the <b>Webhook Secret</b> (starts with <code>whsec_</code>) and paste it below.</li>
+    </ol>
+  </details>
   <form method="post" action="/admin/setup/fathom">
     <div class="grid">
-      <div><label>Fathom API Key ({_esc(mask_secret(s.fathom_api_key))})</label>
-        <input name="fathom_api_key" type="password" placeholder="Leave blank to keep current"></div>
-      <div><label>Fathom Webhook Secret ({_esc(mask_secret(s.fathom_webhook_secret))})</label>
-        <input name="fathom_webhook_secret" type="password" placeholder="whsec_... (leave blank to keep current)"></div>
+      {_secret_input("fathom_api_key", "Fathom API Key", s.fathom_api_key, "Paste Fathom API key (leave blank to keep current)")}
+      {_secret_input("fathom_webhook_secret", "Fathom Webhook Secret", s.fathom_webhook_secret, "whsec_... (leave blank to keep current)")}
     </div>
-    <p class="row" style="margin-top:12px"><button type="submit">Save &amp; Test Fathom</button></p>
+    <div class="action-bar">
+      <button class="primary" type="submit" data-busy="Testing Fathom...">Save &amp; Test Fathom</button>
+    </div>
   </form>
 </div>
 
-<div class="card">
-  <h2>4. Safety &amp; AI Settings</h2>
+<div class="card" id="step-ai">
+  <div class="card-head">
+    <div>
+      <h2>{step_badge(4, llm_ok)} AI Brain &amp; Safety Mode</h2>
+      <p class="sub">Choose your AI provider and control whether messages send live or stay as drafts.</p>
+    </div>
+    {badge(llm_ok)}
+  </div>
+  <div class="presets">
+    <span class="muted" style="align-self:center;font-size:12.5px;font-weight:600">1-Click Provider Preset:</span>
+    {preset_btns}
+  </div>
+  <details class="guide">
+    <summary>{ICONS["help"]} Where do I get an AI API key?</summary>
+    <ol>
+      <li>Pick a provider above (click a preset button to auto-fill its settings).</li>
+      {preset_links}
+      <li>Create a new API key, paste it in <b>AI API Key</b> below, and click <b>Save Settings</b>.</li>
+    </ol>
+  </details>
   <form method="post" action="/admin/setup/safety">
     <div class="grid">
-      <div><label>Global Pilot Mode</label>
+      <div class="field">
+        <label>Safety Mode</label>
         <select name="pilot_draft_only">
-          <option value="true" {"selected" if s.pilot_draft_only else ""}>Pilot Draft-Only (blocks all outbound Close sends)</option>
-          <option value="false" {"selected" if not s.pilot_draft_only else ""}>Live Sends Enabled (respects per-closer pilot toggle)</option>
-        </select></div>
-      <div><label>Closer Model</label><input name="llm_model_closer" value="{_esc(s.llm_model_closer)}"></div>
-      <div><label>PM / CEO Brief Model</label><input name="llm_model_pm" value="{_esc(s.llm_model_pm)}"></div>
+          <option value="true" {"selected" if s.pilot_draft_only else ""}>Draft-Only Pilot (safe: blocks all live sends)</option>
+          <option value="false" {"selected" if not s.pilot_draft_only else ""}>Live Sends Enabled (uses each closer's toggle)</option>
+        </select>
+      </div>
+      {_secret_input("llm_api_key", "AI API Key", s.llm_api_key, "sk-... (leave blank to keep current)")}
+      <div class="field">
+        <label>AI Provider</label>
+        <select name="llm_provider">
+          <option value="openai" {"selected" if s.llm_provider == "openai" else ""}>OpenAI / DeepSeek / OpenRouter (OpenAI-compatible)</option>
+          <option value="anthropic" {"selected" if s.llm_provider == "anthropic" else ""}>Anthropic (Claude)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>API Base URL <span class="hint">Optional</span></label>
+        <input name="llm_base_url" value="{_esc(s.llm_base_url or '')}" placeholder="Leave blank for OpenAI/Anthropic">
+      </div>
+      <div class="field">
+        <label>Closer Drafts Model</label>
+        <input name="llm_model_closer" value="{_esc(s.llm_model_closer)}">
+      </div>
+      <div class="field">
+        <label>CEO Brief Model</label>
+        <input name="llm_model_pm" value="{_esc(s.llm_model_pm)}">
+      </div>
     </div>
-    <p style="margin-top:12px"><button type="submit">Save Settings</button></p>
+    <div class="action-bar">
+      <button class="primary" type="submit" data-busy="Saving...">Save Settings</button>
+    </div>
   </form>
 </div>"""
 
@@ -545,7 +703,7 @@ async def _render_team(deps: Deps, discover: bool) -> str:
             except Exception as e:
                 errs.append(f"Close users: {e}")
         else:
-            errs.append("Connect Close in Setup to pull Close users.")
+            errs.append("Connect Close in Connections to pull Close users.")
         if deps.settings.slack_bot_token.removeprefix("xoxb-"):
             try:
                 resp = await deps.slack.users_list()
@@ -553,7 +711,7 @@ async def _render_team(deps: Deps, discover: bool) -> str:
             except Exception as e:
                 errs.append(f"Slack users: {e}")
         else:
-            errs.append("Connect Slack in Setup to pull Slack users.")
+            errs.append("Connect Slack in Connections to pull Slack users.")
 
         slack_by_email = {
             (u.get("profile", {}).get("email") or "").lower(): u
@@ -575,9 +733,9 @@ async def _render_team(deps: Deps, discover: bool) -> str:
             slug = _slugify(name)
             btns = []
             if email in existing_emails:
-                btns.append('<span class="pill ok">Closer</span>')
+                btns.append(f'<span class="pill ok">{ICONS["check"]}Closer</span>')
             elif sid:
-                label = "Import Closer" if cid else "Import Closer (Slack Pilot)"
+                label = "1-Click Import Closer" if cid else "Import Closer (Slack Pilot)"
                 btns.append(
                     f'<form method="post" action="/admin/add-closer" style="display:inline">'
                     f'<input type="hidden" name="slug" value="{_esc(slug)}">'
@@ -601,79 +759,86 @@ async def _render_team(deps: Deps, discover: bool) -> str:
                     f'<button class="secondary sm" type="submit">Add Manager</button></form>'
                 )
             rows.append(
-                f"<tr><td><b>{_esc(name)}</b><br><small>{_esc(email)}</small></td>"
+                f'<tr><td><div class="person"><span class="avatar">{_esc(_initials(name))}</span>'
+                f'<div><b>{_esc(name)}</b><div class="muted" style="font-size:12px">{_esc(email)}</div></div></div></td>'
                 f"<td><code>{_esc(cid or '-')}</code></td><td><code>{_esc(sid or '-')}</code></td>"
                 f"<td>{_esc(tz)}</td><td>{''.join(btns)}</td></tr>"
             )
         err_note = "".join(f'<div class="msg err">{_esc(e)}</div>' for e in errs)
         import_html = (
-            f"{err_note}<table><thead><tr><th>Person</th><th>Close ID</th><th>Slack ID</th><th>Timezone</th><th>Action</th></tr></thead>"
-            f"<tbody>{''.join(rows) or '<tr><td colspan=5 class=muted>No users found.</td></tr>'}</tbody></table>"
+            f'<div style="margin-top:14px">{err_note}'
+            f"<table><thead><tr><th>Person</th><th>Close ID</th><th>Slack ID</th><th>Timezone</th><th>Action</th></tr></thead>"
+            f"<tbody>{''.join(rows) or '<tr><td colspan=5 class=empty>No users found.</td></tr>'}</tbody></table></div>"
         )
 
     mgr_rows = "".join(
-        f"<tr><td><b>{_esc(m.name)}</b></td><td><code>{_esc(m.slug)}</code></td><td><code>{_esc(m.slack_user_id)}</code></td>"
+        f'<tr><td><div class="person"><span class="avatar">{_esc(_initials(m.name))}</span>'
+        f"<b>{_esc(m.name)}</b></div></td><td><code>{_esc(m.slug)}</code></td><td><code>{_esc(m.slack_user_id)}</code></td>"
         f'<td><form method="post" action="/admin/remove-manager" style="display:inline">'
         f'<input type="hidden" name="slug" value="{_esc(m.slug)}">'
         f'<button class="danger sm" type="submit">Remove</button></form></td></tr>'
         for m in roster.managers
     )
     rep_rows = "".join(
-        f"<tr><td><b>{_esc(r.name)}</b><br><small>{_esc(r.email)}</small></td>"
-        f"<td><code>{_esc(r.close_user_id)}</code><br><code>{_esc(r.slack_user_id)}</code></td>"
-        f"<td>{_esc(r.timezone)} ({r.eod_hour_local}:00)</td>"
-        f'<td><form method="post" action="/admin/toggle-closer" style="display:inline">'
+        f'<tr><td><div class="person"><span class="avatar">{_esc(_initials(r.name))}</span>'
+        f'<div><b>{_esc(r.name)}</b><div class="muted" style="font-size:12px">{_esc(r.email)}</div></div></div></td>'
+        f'<td><code>{_esc(r.close_user_id)}</code><br><code style="margin-top:3px;display:inline-block">{_esc(r.slack_user_id)}</code></td>'
+        f"<td>{_esc(r.timezone)}<div class=\"muted\" style=\"font-size:12px\">EOD {r.eod_hour_local}:00</div></td>"
+        f'<td><div class="row">'
+        f'<form method="post" action="/admin/toggle-closer" style="display:inline">'
         f'<input type="hidden" name="slug" value="{_esc(r.slug)}"><input type="hidden" name="field" value="pilot_draft_only">'
         f'<button class="sm {"secondary" if r.pilot_draft_only else "primary"}" type="submit">'
-        f'{"Pilot Draft-Only" if r.pilot_draft_only else "Live Sends"}</button></form> '
+        f'{"Draft-Only" if r.pilot_draft_only else "Live Sends"}</button></form>'
         f'<form method="post" action="/admin/toggle-closer" style="display:inline">'
         f'<input type="hidden" name="slug" value="{_esc(r.slug)}"><input type="hidden" name="field" value="active">'
-        f'<button class="sm {"secondary" if not r.active else ""}" type="submit">'
-        f'{"Active" if r.active else "Paused"}</button></form> '
+        f'<button class="sm {"secondary" if not r.active else "soft"}" type="submit">'
+        f'{"Active" if r.active else "Paused"}</button></form>'
         f'<form method="post" action="/admin/remove-closer" style="display:inline">'
         f'<input type="hidden" name="slug" value="{_esc(r.slug)}">'
-        f'<button class="danger sm" type="submit">Remove</button></form></td>'
-        f'<td><a class="btn secondary sm" href="/admin?tab=playbooks&file={quote(r.voice_file)}">Edit voice.md</a></td></tr>'
+        f'<button class="danger sm" type="submit">Remove</button></form></div></td>'
+        f'<td><a class="btn secondary sm" href="/admin?tab=playbooks&file={quote(r.voice_file)}">Edit Voice</a></td></tr>'
         for r in roster.reps
     )
     return f"""
-<div class="card">
-  <div class="row" style="justify-content:space-between;margin-bottom:10px">
-    <div><h2 style="margin:0">1-Click Team Import (Close + Slack)</h2>
-      <p class="muted" style="margin:4px 0 0">Pulls your Close and Slack rosters and matches people by email so you never copy IDs by hand.</p></div>
+<div class="card hero">
+  <div class="card-head">
+    <div>
+      <h2>1-Click Team Import (Close + Slack)</h2>
+      <p class="sub">Matches your Close and Slack rosters by email automatically so you never copy IDs by hand.</p>
+    </div>
     <a class="btn primary" href="/admin?tab=team&discover=1">Load Users from Close &amp; Slack</a>
   </div>
   {import_html}
 </div>
 <div class="card">
-  <h2>Closers</h2>
-  <table><thead><tr><th>Closer</th><th>Close / Slack ID</th><th>EOD</th><th>Controls</th><th>Voice</th></tr></thead>
-  <tbody>{rep_rows or '<tr><td colspan="5" class="muted">No closers yet.</td></tr>'}</tbody></table>
+  <div class="card-head"><h2>Closers</h2><span class="pill">{len(roster.reps)} total</span></div>
+  <table><thead><tr><th>Closer</th><th>Close / Slack ID</th><th>Schedule</th><th>Controls</th><th>Voice</th></tr></thead>
+  <tbody>{rep_rows or '<tr><td colspan="5" class="empty">No closers yet. Click Load Users above to import in 1 click.</td></tr>'}</tbody></table>
 </div>
 <div class="card">
-  <h2>Managers (Revenue Approvers)</h2>
+  <div class="card-head"><h2>Managers (Revenue Approvers)</h2><span class="pill">{len(roster.managers)} total</span></div>
   <table><thead><tr><th>Name</th><th>Slug</th><th>Slack ID</th><th>Action</th></tr></thead>
-  <tbody>{mgr_rows or '<tr><td colspan="4" class="muted">No managers yet.</td></tr>'}</tbody></table>
+  <tbody>{mgr_rows or '<tr><td colspan="4" class="empty">No managers yet.</td></tr>'}</tbody></table>
 </div>
 <div class="card">
-  <details><summary>Manual fallback: Add Closer or Manager by hand</summary>
+  <details class="guide" style="margin:0"><summary>Manual fallback: Add a closer or manager by hand</summary>
   <h3>Add Closer</h3>
   <form method="post" action="/admin/add-closer"><div class="grid">
-    <div><label>Slug</label><input name="slug" required pattern="[a-z0-9][a-z0-9_-]+"></div>
-    <div><label>Full Name</label><input name="name" required></div>
-    <div><label>Email</label><input name="email" type="email" required></div>
-    <div><label>Close User ID</label><input name="close_user_id" placeholder="user_..." required></div>
-    <div><label>Slack User ID</label><input name="slack_user_id" placeholder="U..." required></div>
-    <div><label>Timezone</label><input name="timezone" value="America/New_York" required></div>
-    <div><label>EOD Hour</label><input name="eod_hour_local" type="number" value="17" min="0" max="23" required></div>
-    <div><label>Pilot Draft Only</label><select name="pilot_draft_only"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
-  </div><p style="margin-top:10px"><button type="submit">Add Closer</button></p></form>
+    <div class="field"><label>Slug</label><input name="slug" required pattern="[a-z0-9][a-z0-9_-]+" placeholder="alex_rivera"></div>
+    <div class="field"><label>Full Name</label><input name="name" required placeholder="Alex Rivera"></div>
+    <div class="field"><label>Email</label><input name="email" type="email" required placeholder="alex@company.com"></div>
+    <div class="field"><label>Close User ID</label><input name="close_user_id" placeholder="user_..." required></div>
+    <div class="field"><label>Slack User ID</label><input name="slack_user_id" placeholder="U..." required></div>
+    <div class="field"><label>Timezone</label><input name="timezone" value="America/New_York" required></div>
+    <div class="field"><label>EOD Hour</label><input name="eod_hour_local" type="number" value="17" min="0" max="23" required></div>
+    <div class="field"><label>Draft-Only Pilot</label><select name="pilot_draft_only"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
+  </div><div class="action-bar"><button class="primary" type="submit">Add Closer</button></div></form>
   <h3>Add Manager</h3>
   <form method="post" action="/admin/add-manager"><div class="grid">
-    <div><label>Slug</label><input name="slug" required pattern="[a-z0-9][a-z0-9_-]+"></div>
-    <div><label>Full Name</label><input name="name" required></div>
-    <div><label>Slack User ID</label><input name="slack_user_id" placeholder="U..." required></div>
-  </div><p style="margin-top:10px"><button type="submit">Add Manager</button></p></form>
+    <div class="field"><label>Slug</label><input name="slug" required pattern="[a-z0-9][a-z0-9_-]+" placeholder="sarah_ceo"></div>
+    <div class="field"><label>Full Name</label><input name="name" required placeholder="Sarah Chen"></div>
+    <div class="field"><label>Slack User ID</label><input name="slack_user_id" placeholder="U..." required></div>
+  </div><div class="action-bar"><button class="primary" type="submit">Add Manager</button></div></form>
   </details>
 </div>"""
 
@@ -686,7 +851,7 @@ async def _render_approvals(deps: Deps, status_filter: str) -> str:
         items = (await s.scalars(q)).all()
 
     filters = " ".join(
-        f'<a class="pill" style="text-decoration:none;{"background:#0f172a;color:#fff" if status_filter == st else ""}" '
+        f'<a class="pill {"active" if status_filter == st else ""}" '
         f'href="/admin?tab=approvals&status={st}">{st.capitalize()}</a>'
         for st in ("pending", "approved", "rejected", "snoozed", "failed", "all")
     )
@@ -698,23 +863,23 @@ async def _render_approvals(deps: Deps, status_filter: str) -> str:
             body_html = (
                 f'<form method="post" action="/admin/approvals/{_esc(it.id)}/approve">'
                 f'<input type="hidden" name="actor" value="{_esc(actor)}">'
-                f'<div class="muted" style="margin-bottom:6px">To: {_esc(", ".join(p.get("to", [])))}</div>'
-                f'<label>Subject</label><input name="edited_subject" value="{_esc(p.get("subject", ""))}">'
-                f'<label style="margin-top:8px">Body</label><textarea class="sm" name="edited_body">{_esc(p.get("body", ""))}</textarea>'
-                f'<div class="row" style="margin-top:8px"><button class="primary sm" type="submit">Approve &amp; Send</button></div></form>'
+                f'<div class="muted" style="margin-bottom:8px">To: <b>{_esc(", ".join(p.get("to", [])))}</b></div>'
+                f'<div class="field"><label>Subject</label><input name="edited_subject" value="{_esc(p.get("subject", ""))}"></div>'
+                f'<div class="field" style="margin-top:10px"><label>Message</label><textarea class="sm" name="edited_body">{_esc(p.get("body", ""))}</textarea></div>'
+                f'<div class="action-bar"><button class="primary sm" type="submit">Approve &amp; Send</button></div></form>'
             ) if it.status in ("pending", "snoozed") else f'<pre>Subject: {_esc(p.get("subject"))}\n\n{_esc(p.get("body"))}</pre>'
         elif it.action_type == "send_sms":
             body_html = (
                 f'<form method="post" action="/admin/approvals/{_esc(it.id)}/approve">'
                 f'<input type="hidden" name="actor" value="{_esc(actor)}">'
-                f'<label>SMS to {_esc(p.get("remote_phone"))}</label>'
-                f'<textarea class="sm" name="edited_body">{_esc(p.get("text", ""))}</textarea>'
-                f'<div class="row" style="margin-top:8px"><button class="primary sm" type="submit">Approve &amp; Send</button></div></form>'
+                f'<div class="field"><label>SMS to {_esc(p.get("remote_phone"))}</label>'
+                f'<textarea class="sm" name="edited_body">{_esc(p.get("text", ""))}</textarea></div>'
+                f'<div class="action-bar"><button class="primary sm" type="submit">Approve &amp; Send</button></div></form>'
             ) if it.status in ("pending", "snoozed") else f'<pre>{_esc(p.get("text"))}</pre>'
         else:
             prev = p.get("preview", {})
             body_html = (
-                f'<p>Amount: <b>{_usd(p.get("amount_cents", 0))}</b> · '
+                f'<p>Amount: <b>{_usd(p.get("amount_cents", 0))}</b> &middot; '
                 f'Payout: <b>{_usd(prev.get("payout_cents", 0))}</b> ({prev.get("rate_percent")}%)</p>'
             )
             if it.status in ("pending", "snoozed"):
@@ -726,34 +891,44 @@ async def _render_approvals(deps: Deps, status_filter: str) -> str:
         secondary = ""
         if it.status in ("pending", "snoozed"):
             secondary = (
+                f'<div class="row">'
                 f'<form method="post" action="/admin/approvals/{_esc(it.id)}/snooze" style="display:inline">'
-                f'<input type="hidden" name="actor" value="{_esc(actor)}"><button class="secondary sm" type="submit">Snooze 4h</button></form> '
+                f'<input type="hidden" name="actor" value="{_esc(actor)}"><button class="secondary sm" type="submit">Snooze 4h</button></form>'
                 f'<form method="post" action="/admin/approvals/{_esc(it.id)}/reject" style="display:inline">'
                 f'<input type="hidden" name="actor" value="{_esc(actor)}"><button class="danger sm" type="submit">Reject</button></form>'
+                f"</div>"
             )
+        st_cls = "ok" if it.status == "approved" else ("err" if it.status in ("rejected", "failed") else "warn")
         cards.append(
-            f'<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px">'
-            f'<div><b>{_esc(it.summary)}</b> <span class="pill">{_esc(it.status)}</span> '
-            f'<span class="muted">{_esc(it.action_type)} · {_esc(it.rep_slug)}</span></div>'
-            f'<div>{secondary}</div></div>{body_html}</div>'
+            f'<div class="card"><div class="card-head">'
+            f'<div><b>{_esc(it.summary)}</b> <span class="pill {st_cls}">{_esc(it.status)}</span> '
+            f'<span class="muted" style="margin-left:6px">{_esc(it.action_type)} &middot; {_esc(it.rep_slug)}</span></div>'
+            f'{secondary}</div>{body_html}</div>'
         )
 
-    rep_opts = "".join(f'<option value="{_esc(r.slug)}">{_esc(r.name)} ({_esc(r.slug)})</option>'
-                       for r in deps.ws.roster.reps)
+    rep_opts = "".join(
+        f'<option value="{_esc(r.slug)}">{_esc(r.name)} ({_esc(r.slug)})</option>'
+        for r in deps.ws.roster.reps
+    )
     return f"""
 <div class="card">
-  <div class="row" style="justify-content:space-between">
-    <h2 style="margin:0">Approval Queue</h2><div class="row">{filters}</div>
+  <div class="card-head" style="margin-bottom:0">
+    <h2>Approval Queue</h2>
+    <div class="row">{filters}</div>
   </div>
 </div>
-{"".join(cards) or '<div class="card muted">No approval items matching this filter.</div>'}
-<div class="card">
-  <h2>Test Live AI &amp; Slack (Sample Strategy Call)</h2>
-  <p class="muted">Runs a sample Fathom transcript through your live AI model ({_esc(deps.settings.llm_model_closer)}) using the closer's <code>voice.md</code> and <code>matrix.yaml</code>. In Pilot Draft-Only mode, approving the Slack card sends nothing to Close.</p>
+{"".join(cards) or '<div class="card empty">No approval items matching this filter.</div>'}
+<div class="card hero">
+  <div class="card-head">
+    <div>
+      <h2>Test Live AI &amp; Slack (Sample Sales Call)</h2>
+      <p class="sub">Runs a sample call transcript through your AI model (<code>{_esc(deps.settings.llm_model_closer)}</code>) using the closer's voice guide. Safe in Draft-Only mode.</p>
+    </div>
+  </div>
   <form method="post" action="/admin/test-ai" class="row">
     <select name="rep_slug" style="max-width:280px">{rep_opts}</select>
-    <button class="secondary" type="submit" name="send_to_slack" value="0">Preview Only</button>
-    <button class="primary" type="submit" name="send_to_slack" value="1">Run &amp; Send Approval Card to Slack</button>
+    <button class="secondary" type="submit" name="send_to_slack" value="0" data-busy="Running AI...">Preview Draft</button>
+    <button class="primary" type="submit" name="send_to_slack" value="1" data-busy="Sending to Slack...">Run &amp; Send Card to Slack</button>
   </form>
 </div>"""
 
@@ -783,44 +958,46 @@ async def _render_playbooks(deps: Deps, file: str, load_close: bool) -> str:
                 return f'<select name="{name}">{"".join(opts)}</select>'
 
             mapper_html = f"""
-<form method="post" action="/admin/map-close-ids" style="margin-top:12px">
+<form method="post" action="/admin/map-close-ids" style="margin-top:14px">
   <div class="grid">
-    <div><label>Opportunity: Deposit</label>{sel("deposit_status", statuses, wf.close_opportunity_statuses.get("deposit", ""), "label")}</div>
-    <div><label>Opportunity: Closed Won</label>{sel("won_status", statuses, wf.close_opportunity_statuses.get("closed_won", ""), "label")}</div>
-    <div><label>Lead Field: Follow-Up Bucket</label>{sel("cf_bucket", fields, wf.close_custom_fields.follow_up_bucket)}</div>
-    <div><label>Lead Field: Follow-Up Date</label>{sel("cf_date", fields, wf.close_custom_fields.follow_up_date)}</div>
-    <div><label>Lead Field: No-Show Count</label>{sel("cf_noshow", fields, wf.close_custom_fields.no_show_count)}</div>
-    <div><label>Activity: Strategy Call</label>{sel("act_strategy", acts, wf.close_custom_activity_types.get("strategy_call", ""))}</div>
-    <div><label>Activity: No-Show</label>{sel("act_noshow", acts, wf.close_custom_activity_types.get("no_show", ""))}</div>
-    <div><label>Activity: Cancellation</label>{sel("act_cancel", acts, wf.close_custom_activity_types.get("cancellation", ""))}</div>
-    <div><label>Activity: Deposit</label>{sel("act_deposit", acts, wf.close_custom_activity_types.get("deposit", ""))}</div>
+    <div class="field"><label>Opportunity: Deposit</label>{sel("deposit_status", statuses, wf.close_opportunity_statuses.get("deposit", ""), "label")}</div>
+    <div class="field"><label>Opportunity: Closed Won</label>{sel("won_status", statuses, wf.close_opportunity_statuses.get("closed_won", ""), "label")}</div>
+    <div class="field"><label>Lead Field: Follow-Up Bucket</label>{sel("cf_bucket", fields, wf.close_custom_fields.follow_up_bucket)}</div>
+    <div class="field"><label>Lead Field: Follow-Up Date</label>{sel("cf_date", fields, wf.close_custom_fields.follow_up_date)}</div>
+    <div class="field"><label>Lead Field: No-Show Count</label>{sel("cf_noshow", fields, wf.close_custom_fields.no_show_count)}</div>
+    <div class="field"><label>Activity: Strategy Call</label>{sel("act_strategy", acts, wf.close_custom_activity_types.get("strategy_call", ""))}</div>
+    <div class="field"><label>Activity: No-Show</label>{sel("act_noshow", acts, wf.close_custom_activity_types.get("no_show", ""))}</div>
+    <div class="field"><label>Activity: Cancellation</label>{sel("act_cancel", acts, wf.close_custom_activity_types.get("cancellation", ""))}</div>
+    <div class="field"><label>Activity: Deposit</label>{sel("act_deposit", acts, wf.close_custom_activity_types.get("deposit", ""))}</div>
   </div>
-  <p style="margin-top:12px"><button class="primary" type="submit">Save Close Mapping to workflows.yaml</button></p>
+  <div class="action-bar"><button class="primary" type="submit">Save Close Mapping</button></div>
 </form>"""
         except Exception as e:
             mapper_html = f'<div class="msg err" style="margin-top:10px">Could not load Close IDs: {_esc(e)}</div>'
 
     links = " ".join(
-        f'<a class="pill" style="text-decoration:none;margin:0 6px 6px 0;{"background:#0f172a;color:#fff" if p == file else ""}" '
+        f'<a class="pill {"active" if p == file else ""}" '
         f'href="/admin?tab=playbooks&file={quote(p)}">{_esc(label)}</a>'
         for p, label in editable
     )
     return f"""
 <div class="card">
-  <div class="row" style="justify-content:space-between">
-    <div><h2 style="margin:0">Close Field &amp; Status Mapper</h2>
-      <p class="muted" style="margin:4px 0 0">Pick your Close statuses, custom fields, and custom activities from live dropdowns.</p></div>
-    <a class="btn secondary" href="/admin?tab=playbooks&load_close=1">Load Close Dropdowns</a>
+  <div class="card-head">
+    <div>
+      <h2>Close Field &amp; Status Mapper</h2>
+      <p class="sub">Pick your Close statuses, custom fields, and activities from live dropdowns instead of editing IDs by hand.</p>
+    </div>
+    <a class="btn soft" href="/admin?tab=playbooks&load_close=1">Load Close Dropdowns</a>
   </div>
   {mapper_html}
 </div>
 <div class="card">
-  <div style="margin-bottom:12px">{links}</div>
-  <h2>Editing <code>{_esc(file)}</code></h2>
+  <div class="row" style="margin-bottom:14px">{links}</div>
+  <div class="card-head"><h2>Editing <code>{_esc(file)}</code></h2></div>
   <form method="post" action="/admin/save-file">
     <input type="hidden" name="file" value="{_esc(file)}">
     <textarea name="content">{_esc(content)}</textarea>
-    <p style="margin-top:10px"><button class="primary" type="submit">Validate &amp; Save</button></p>
+    <div class="action-bar"><button class="primary" type="submit" data-busy="Saving...">Validate &amp; Save</button></div>
   </form>
 </div>"""
 
@@ -829,21 +1006,46 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
     router = APIRouter(prefix="/admin")
     do_reload = reload_runtime or (lambda: None)
 
-    @router.get("/login", response_class=HTMLResponse)
-    async def login_page(request: Request, err: str = "") -> HTMLResponse:
+    @router.get("/app.js")
+    async def admin_js() -> Response:
+        return Response(APP_JS, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600"})
+
+    @router.get("/login", response_model=None)
+    async def login_page(request: Request, err: str = "", next: str = "") -> Response:
+        deps = get_deps()
+        target = _safe_next(next)
+        if deps.settings.admin_password and _is_authenticated(request, deps.settings.admin_password):
+            return RedirectResponse(target, status_code=303)
         banner = f'<div class="msg err">{_esc(err)}</div>' if err else ""
-        doc = f"""<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign In - Closer Co-Pilot</title><style>{CSS}</style></head><body>
-<div class="card" style="max-width:400px;margin:70px auto">
-  <h2>Closer Co-Pilot Sign In</h2>
-  <p class="muted">Enter your admin password to continue.</p>
-  {banner}
+        if not deps.settings.admin_password:
+            form_html = (
+                '<div class="msg warn">Admin sign-in is disabled because <code>ADMIN_PASSWORD</code> is not set. '
+                "Add <code>ADMIN_PASSWORD=your-password</code> to <code>.env</code> and restart the server.</div>"
+            )
+        else:
+            form_html = f"""{banner}
   <form method="post" action="/admin/login">
-    <label>Admin Password</label>
-    <input name="password" type="password" required autofocus autocomplete="current-password">
-    <p style="margin-top:12px"><button class="primary" type="submit" style="width:100%">Sign In</button></p>
-  </form>
+    <input type="hidden" name="next" value="{_esc(target)}">
+    <div class="field">
+      <label>Admin Password</label>
+      <div class="input-wrap">
+        <input name="password" type="password" required autofocus autocomplete="current-password" placeholder="Enter your password">
+        <button type="button" class="eye-btn" data-toggle-pw>Show</button>
+      </div>
+    </div>
+    <p style="margin:16px 0 0"><button class="primary" type="submit" style="width:100%" data-busy="Signing in...">Sign In</button></p>
+  </form>"""
+        doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign In - Closer Co-Pilot</title><style>{CSS}</style>
+<script src="/admin/app.js" defer></script></head><body>
+<div class="login-bg">
+  <div class="login-card">
+    <div class="brand-mark">{ICONS["lock"]}</div>
+    <h1>Closer Co-Pilot Sign In</h1>
+    <p class="muted" style="margin:0 0 18px">Sign in to manage connections, team, and approvals.</p>
+    {form_html}
+  </div>
 </div></body></html>"""
         return HTMLResponse(doc)
 
@@ -855,11 +1057,16 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         _check_same_origin(request)
         _check_rate_limit(request)
         f = await _form(request)
+        target = _safe_next(f.get("next", ""))
         if not secrets.compare_digest(f.get("password", ""), deps.settings.admin_password):
             _record_auth_failure(request)
-            return RedirectResponse("/admin/login?err=Incorrect+password", status_code=303)
-        resp = RedirectResponse("/admin", status_code=303)
-        is_https = _base_url(request).startswith("https://")
+            qs = f"err=Incorrect+password" + (f"&next={quote(target, safe='')}" if target != "/admin" else "")
+            return RedirectResponse(f"/admin/login?{qs}", status_code=303)
+        resp = RedirectResponse(target, status_code=303)
+        is_https = (
+            _base_url(request).startswith("https://")
+            or request.headers.get("origin", "").startswith("https://")
+        )
         resp.set_cookie(
             SESSION_COOKIE, _make_session_token(deps.settings.admin_password),
             max_age=SESSION_TTL_SECONDS, httponly=True, secure=is_https, samesite="lax", path="/",
@@ -883,8 +1090,15 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         if (deps.settings.admin_password and not _is_authenticated(request, deps.settings.admin_password)
                 and not request.headers.get("authorization")
                 and "text/html" in request.headers.get("accept", "")):
-            return RedirectResponse("/admin/login", status_code=303)
+            loc = "/admin/login"
+            if request.url.query:
+                loc = f"/admin/login?next={quote(f'/admin?{request.url.query}', safe='')}"
+            return RedirectResponse(loc, status_code=303)
         check_admin_auth(request, deps.settings.admin_password)
+        async with deps.sessions() as s:
+            pending_count = len((await s.scalars(
+                select(ApprovalItem.id).where(ApprovalItem.status == "pending")
+            )).all())
         if not tab:
             tab = "reports" if _setup_ready(deps) else "setup"
         if tab == "reports":
@@ -898,7 +1112,7 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         else:
             tab = "playbooks"
             body = await _render_playbooks(deps, file, bool(load_close))
-        return _page(deps, tab, body, msg, err)
+        return _page(deps, tab, body, msg, err, pending_count=pending_count)
 
     # --- Setup handlers ------------------------------------------------------
 
@@ -1021,11 +1235,18 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         deps = get_deps()
         check_admin_auth(request, deps.settings.admin_password)
         f = await _form(request)
-        update_env({
+        updates: dict[str, str] = {
             "PILOT_DRAFT_ONLY": "true" if f.get("pilot_draft_only") == "true" else "false",
             "LLM_MODEL_CLOSER": f.get("llm_model_closer", "").strip() or deps.settings.llm_model_closer,
             "LLM_MODEL_PM": f.get("llm_model_pm", "").strip() or deps.settings.llm_model_pm,
-        })
+        }
+        if f.get("llm_api_key", "").strip():
+            updates["LLM_API_KEY"] = f["llm_api_key"].strip()
+        if f.get("llm_provider") in ("openai", "anthropic"):
+            updates["LLM_PROVIDER"] = f["llm_provider"]
+        if "llm_base_url" in f:
+            updates["LLM_BASE_URL"] = f["llm_base_url"].strip()
+        update_env(updates)
         do_reload()
         return RedirectResponse("/admin?tab=setup&msg=Safety+and+AI+settings+updated!", status_code=303)
 
@@ -1140,7 +1361,7 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
                 m = (await reporting.rep_eod_metrics(deps, rep.slug, today)).model_dump()
                 await reporting._upsert_report(deps, today, rep.slug, "rep_eod", metrics_json=m)
             inputs = await reporting.ceo_brief_inputs(deps, today, utcnow())
-            from sales_ai.agents import pm_agent
+            from set_sails.agents import pm_agent
             brief_md = await pm_agent.ceo_brief(deps, inputs.model_dump())
             await reporting._upsert_report(deps, today, None, "ceo_brief", status="generated",
                                            metrics_json=inputs.model_dump(), notes_text=brief_md)
@@ -1211,7 +1432,7 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         check_admin_auth(request, deps.settings.admin_password)
         f = await _form(request)
         if not deps.ws.roster.reps:
-            return _page(deps, "approvals", '<div class="card"><a href="/admin?tab=team">Add a closer first</a></div>',
+            return _page(deps, "approvals", '<div class="card"><a class="btn primary" href="/admin?tab=team">Add a closer first</a></div>',
                          err="Add at least one closer in Team before running the AI test.")
         rep = deps.ws.roster.rep(f.get("rep_slug") or deps.ws.roster.reps[0].slug)
         meeting = FathomMeeting(
@@ -1223,13 +1444,14 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         )
         try:
             card = await compact(deps, meeting)
-            from sales_ai.agents.rep_agent import PURPOSES, SHAPES, SYSTEM
-            from sales_ai.workflows.resource_matcher import pick_resources
+            from set_sails.agents.rep_agent import PURPOSES, SHAPES, SYSTEM
+            from set_sails.workflows.resource_matcher import pick_resources
 
             resources = await pick_resources(deps, "lead_test", [card.model_dump()], card.call_type)
             system = SYSTEM.format(
                 channel="email", voice=deps.ws.text(rep.voice_file),
                 writing=deps.ws.text("skills/message_writing.md"),
+                products=deps.ws.text("playbooks/products.md"),
                 picking=deps.ws.text("skills/resource_picking.md"), shape=SHAPES["email"],
             )
             user = json.dumps({
@@ -1240,12 +1462,12 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
             })
             draft = await deps.llm.complete_json(deps.settings.llm_model_closer, system, user)
         except Exception as e:
-            return _page(deps, "approvals", '<div class="card"><a href="/admin?tab=approvals">Back</a></div>',
+            return _page(deps, "approvals", '<div class="card"><a class="btn secondary" href="/admin?tab=approvals">Back</a></div>',
                          err=f"LLM call failed: {type(e).__name__}: {e}")
         slack_note = ""
         if f.get("send_to_slack") == "1":
             if not deps.settings.slack_bot_token.removeprefix("xoxb-"):
-                slack_note = '<div class="msg err">Slack is not connected yet. Connect Slack in Setup first.</div>'
+                slack_note = '<div class="msg err">Slack is not connected yet. Connect Slack in Connections first.</div>'
             else:
                 try:
                     item = await queue.enqueue(
@@ -1266,18 +1488,18 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
                     slack_note = (
                         f'<div class="msg ok">Sent approval card to Slack DM for {_esc(rep.name)} '
                         f'(<code>{_esc(rep.slack_user_id)}</code>, item <code>{_esc(item.id)}</code>). '
-                        f'Click Approve, Edit, Reject, Snooze, or Flag in Slack to test!</div>'
+                        f"Click Approve, Edit, Reject, Snooze, or Flag in Slack to test!</div>"
                     )
                 except Exception as e:
                     slack_note = f'<div class="msg err">Draft generated, but Slack DM failed: {_esc(e)}</div>'
         body = f"""{slack_note}
-<div class="card"><h2>1. Compacted Call Card</h2>
+<div class="card"><div class="card-head"><h2>1. Compacted Call Card</h2></div>
 <pre>{_esc(card.model_dump_json(indent=2))}</pre></div>
-<div class="card"><h2>2. Drafted Follow-Up Email ({_esc(rep.name)})</h2>
+<div class="card"><div class="card-head"><h2>2. Drafted Follow-Up Email ({_esc(rep.name)})</h2></div>
 <p><b>Subject:</b> {_esc(draft.get("subject"))}</p>
 <p><b>Resource picked:</b> <code>{_esc(draft.get("resource_id"))}</code></p>
 <pre>{_esc(draft.get("body"))}</pre>
-<p><a class="btn secondary" href="/admin?tab=approvals">Back to Approvals</a></p></div>"""
+<div class="action-bar"><a class="btn secondary" href="/admin?tab=approvals">Back to Approvals</a></div></div>"""
         return _page(deps, "approvals", body, msg=f"Live LLM test succeeded with {deps.settings.llm_model_closer}")
 
     return router

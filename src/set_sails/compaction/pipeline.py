@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from sales_ai.deps import Deps
-from sales_ai.schemas.call_card import CallCardSchema
-from sales_ai.schemas.webhooks import FathomMeeting
+from set_sails.deps import Deps
+from set_sails.schemas.call_card import CallCardSchema
+from set_sails.schemas.webhooks import FathomMeeting
 
 SYSTEM = """You compress a sales call transcript into a Call Card.
 Return JSON only, matching this schema exactly:

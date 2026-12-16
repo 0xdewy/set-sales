@@ -6,16 +6,18 @@ from datetime import timedelta
 
 from sqlalchemy import select, update
 
-from sales_ai.agents import pm_agent
-from sales_ai.db.models import DraftDiff, FeedbackEvent, ScheduledJob, utcnow
-from sales_ai.deps import Deps
+from set_sails.agents import pm_agent
+from set_sails.db.models import DraftDiff, FeedbackEvent, ScheduledJob, utcnow
+from set_sails.deps import Deps
 
 
 async def run_weekly_voice_diff(deps: Deps, job: ScheduledJob | None = None) -> None:
-    if not deps.settings.slack_bot_token.removeprefix("xoxb-"):
+    if not deps.slack_ready:
         return
     now = utcnow()
     for rep in deps.ws.roster.reps:
+        if not rep.active or not rep.slack_user_id:
+            continue
         async with deps.sessions() as s:
             diffs = (await s.scalars(select(DraftDiff).where(
                 DraftDiff.rep_slug == rep.slug, DraftDiff.processed_at.is_(None)))).all()
@@ -35,7 +37,7 @@ async def run_weekly_voice_diff(deps: Deps, job: ScheduledJob | None = None) -> 
     async with deps.sessions() as s:
         events = (await s.scalars(select(FeedbackEvent).where(
             FeedbackEvent.created_at >= now - timedelta(days=7)))).all()
-    if events:
+    if events and deps.settings.slack_pm_channel_id:
         report = await pm_agent.feedback_report(deps, [
             {"rep": e.rep_slug, "rating": e.rating, "reason_tag": e.reason_tag,
              "comment": e.comment, "scope_suggestion": e.scope_suggestion} for e in events])

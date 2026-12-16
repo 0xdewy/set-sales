@@ -1,17 +1,468 @@
+# Master Resource Matrix — Data Engineer Academy (DEA)
+# Sources: Master Resource Matrix Doc, Avatar Resource Sheet, DEA Testimonials.
+
 resources:
-  - id: res_roi_calc
-    title: "3-Minute ROI Breakdown (Loom)"
-    url: "https://loom.com/share/example-roi"
+  # --- 1. GLOBAL / TRUST / PROGRAM OVERVIEW ---
+  - id: dea_curriculum_de
+    title: "Full Data Engineering Curriculum (Main Offer)"
+    url: "https://docs.google.com/document/d/1E31uXYQi9d0MnzloRlGAQ7L8yfINfw7_IBsAnQTOGk4"
+    format: doc
+    pain_tags: ["unclear_curriculum", "skill_gaps", "structure", "what_is_included"]
+    goal_tags: ["data_engineering_role", "upskill", "career_transition"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Exact end-to-end roadmap of what DEA teaches in the core Data Engineering track."
+
+  - id: dea_curriculum_genai
+    title: "GenAI Curriculum (AI / Future-Proof Track)"
+    url: "https://docs.google.com/document/d/1LeiCruuKsnTmPrX8iJnDB80QEumH1g0vrninWjYuJn8/edit?tab=t.0#heading=h.lua83f4xp5n1"
+    format: doc
+    pain_tags: ["ai_disruption", "future_proof", "outdated_skills", "unclear_curriculum"]
+    goal_tags: ["ai_engineering", "genai_skills", "higher_comp"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Covers RAGs, LLMs, vector databases, and AI agents for the DE + AI bundle."
+
+  - id: dea_curriculum_tpm
+    title: "TPM Curriculum (Leadership / Non-Coding Path)"
+    url: "https://docs.google.com/document/d/1eRZJI1odljxRoVul3tN9anq5MHu0tvwuGeK_7_uMHtg/edit?tab=t.0#heading=h.i0c2a9vjywkc"
+    format: doc
+    pain_tags: ["non_coding", "pm_ceiling", "leadership_path", "unclear_curriculum"]
+    goal_tags: ["tpm_role", "leadership", "higher_comp"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Shows the Technical Program Management and AI TPM curriculum for PMs and leaders."
+
+  - id: dea_ceo_ama
+    title: "CEO AMA (15 Min with Christopher Garzon)"
+    url: "https://calendly.com/dataengineerinterview/ask-me-anything-ceo-of-data-engineer-academy-ad"
+    format: calendly
+    pain_tags: ["trust", "skeptical", "executive_fit", "diamond_fit"]
+    goal_tags: ["executive_role", "higher_comp", "leadership"]
+    stage_fit: ["strategy_call", "10_day_future_close"]
+    pitch_angle: "Direct 15-minute AMA with CEO Chris Garzon to answer high-level questions."
+
+  - id: dea_coaches
+    title: "Meet Your DEA Coaches"
+    url: "https://docs.google.com/document/d/1wvjMwEJs1W2hYK5ztIRPO4MIuxqJFXm5bMeC7fP19QA"
+    format: doc
+    pain_tags: ["trust", "mentor_quality", "skeptical", "coaching_support"]
+    goal_tags: ["mentorship", "senior_role", "upskill"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Profiles of the industry SMEs and senior coaches who run 1:1s and mock interviews."
+
+  - id: dea_what_makes_different
+    title: "What Makes Data Engineer Academy Different"
+    url: "https://youtu.be/7ZQMQJJSchE?feature=shared"
     format: video
-    pain_tags: ["price", "budget", "roi", "justification"]
-    goal_tags: ["scale_revenue", "predictable_pipeline"]
+    pain_tags: ["trust", "skeptical", "diy", "bootcamp_burnout", "competition"]
+    goal_tags: ["data_engineering_role", "fast_job_land", "mentorship"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Explains how DEA differs from generic courses and bootcamps."
+
+  - id: dea_personalized_plan
+    title: "How Onboarding & Personalized Skill Gap Plan Works"
+    url: "https://fathom.video/share/BjszBjCyhNxVRe8LjmRBT2x9gSqbiEL5"
+    format: video
+    pain_tags: ["time_constraints", "overwhelmed", "personalized_plan", "what_is_included"]
+    goal_tags: ["structured_plan", "upskill", "fast_job_land"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Walks through how a student gets a custom skill-gap plan instead of generic videos."
+
+  - id: dea_internship_overview
+    title: "How the DEA Internship Module Works"
+    url: "https://fathom.video/share/rxsg4CD_EcKsuR6BM4Lq7VLSeyAsX5cR"
+    format: video
+    pain_tags: ["no_experience", "career_gap", "resume_gaps", "production_experience"]
+    goal_tags: ["real_projects", "career_transition", "fast_job_land"]
     stage_fit: ["strategy_call", "10_day_future_close", "1_month_close"]
-    pitch_angle: "Shows exact payback period in under 60 days."
-  - id: res_case_agency
-    title: "How Apex Scaled to $120k/mo"
-    url: "https://company.com/cases/apex"
+    pitch_angle: "Explains how students work on internal production projects to close experience gaps."
+
+  - id: dea_long_vsl
+    title: "Data Engineer Academy Deep-Dive Overview (VSL)"
+    url: "https://youtu.be/koSMxGz9pHk"
+    format: video
+    pain_tags: ["trust", "nurture", "early_stage", "curious"]
+    goal_tags: ["data_engineering_role", "higher_comp", "career_transition"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "Full walkthrough of the DEA model for prospects who need longer nurture."
+
+  # --- 2. TESTIMONIALS / STUDENT SUCCESS ---
+  - id: dea_test_jesse_30d
+    title: "I Got a Data Engineering Job in Less Than 30 Days (Jesse)"
+    url: "https://www.youtube.com/watch?v=ogQMkW1tiLo"
     format: case_study
-    pain_tags: ["lead_quality", "inconsistent_closing", "founder_led_sales"]
-    goal_tags: ["delegate_sales", "higher_show_rate"]
+    pain_tags: ["speed", "laid_off", "unemployed", "urgency", "skeptical"]
+    goal_tags: ["fast_job_land", "data_engineering_role"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "High-visibility proof (~55K views) of landing a DE role in under 30 days."
+
+  - id: dea_test_akhil_amazon
+    title: "Akhil Katta: Laid Off to Amazon Senior BIE (~$200K) in 2 Months"
+    url: "https://youtu.be/x4CkiXP0zgY"
+    format: case_study
+    pain_tags: ["laid_off", "unemployed", "senior_transition", "market_fear", "trust"]
+    goal_tags: ["big_tech", "higher_comp", "fast_job_land"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Laid off to ~$200K Senior BIE at Amazon in 2 months (~64K views)."
+
+  - id: dea_test_triple_income
+    title: "How to Triple Your Income in Just 3 Months (Client Case Study)"
+    url: "https://www.youtube.com/watch?v=LfCd7cIdSWw"
+    format: case_study
+    pain_tags: ["price", "roi", "underpaid", "budget", "justification"]
+    goal_tags: ["higher_comp", "fast_job_land", "career_transition"]
+    stage_fit: ["strategy_call", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Direct ROI proof for prospects hesitating on investment size."
+
+  - id: dea_test_brandon_delta
+    title: "Brandon Guthrie: Left Delta Tech-Ops for Data Engineering"
+    url: "https://youtu.be/9kVlzNq-cXI"
+    format: case_study
+    pain_tags: ["career_switch", "stuck_in_role", "non_de_background"]
+    goal_tags: ["career_transition", "data_engineering_role"]
     stage_fit: ["10_day_future_close", "1_month_close"]
-    pitch_angle: "Direct parallel for teams moving off founder-only closing."
+    pitch_angle: "Strong parallel for IT, ops, or adjacent tech workers switching into DE."
+
+  - id: dea_test_tommy_underpaid
+    title: "Tommy Huffman: From Underpaid to Paid What He Is Worth"
+    url: "https://youtu.be/bc4WoAf94R0"
+    format: case_study
+    pain_tags: ["underpaid", "comp_ceiling", "price", "roi"]
+    goal_tags: ["higher_comp", "negotiation", "senior_role"]
+    stage_fit: ["strategy_call", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Resonates with experienced engineers who feel underpaid in their current role."
+
+  - id: dea_test_quinci_nontrad
+    title: "Quinci Henry: Non-Traditional Background to Thriving Data Role"
+    url: "https://www.youtube.com/watch?v=xlrE9gLsVj0"
+    format: case_study
+    pain_tags: ["non_traditional", "imposter_syndrome", "career_switch", "no_cs_degree"]
+    goal_tags: ["career_transition", "data_engineering_role"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Proof that non-traditional backgrounds can break in and thrive."
+
+  - id: dea_test_paul_sql
+    title: "Paul Astorga: SQL From 'Meh' to Crushing Senior Interviews"
+    url: "https://youtu.be/i8cu0IHeGDA"
+    format: case_study
+    pain_tags: ["sql_weakness", "failing_interviews", "technical_confidence"]
+    goal_tags: ["pass_interviews", "senior_role"]
+    stage_fit: ["10_day_future_close", "1_month_close"]
+    pitch_angle: "Great for prospects who get interviews but stall on SQL technical rounds."
+
+  - id: dea_test_murali
+    title: "Murali Testimonial (Advanced / Senior Data Engineer)"
+    url: "https://www.youtube.com/watch?v=_12wKoPdqRQ&list=PLcJUq89K3GwXk4R4-LCMf_eDOUd2ArA97&index=9"
+    format: case_study
+    pain_tags: ["senior_transition", "comp_ceiling", "advanced_prep"]
+    goal_tags: ["senior_role", "big_tech", "higher_comp"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Proof for experienced/advanced engineers targeting top-tier roles."
+
+  - id: dea_test_vish
+    title: "Vish Testimonial (Career Switcher)"
+    url: "https://www.youtube.com/watch?v=YrlbiTv9U-k&list=PLcJUq89K3GwXk4R4-LCMf_eDOUd2ArA97&index=5"
+    format: case_study
+    pain_tags: ["career_switch", "non_de_background", "skeptical"]
+    goal_tags: ["career_transition", "data_engineering_role"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Switcher story for analysts or SWEs moving into data engineering."
+
+  - id: dea_testimonials_page
+    title: "Data Engineer Academy Testimonials & LinkedIn Reviews"
+    url: "https://dataengineeracademy.com/testimonials/"
+    format: case_study
+    pain_tags: ["trust", "skeptical", "social_proof", "spouse_review"]
+    goal_tags: ["career_transition", "higher_comp"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Broad collection of verified student stories and LinkedIn reviews."
+
+  - id: dea_personalized_testimonials
+    title: "Personalized Training Testimonials"
+    url: "https://dataengineeracademy.com/personalized-training/"
+    format: case_study
+    pain_tags: ["trust", "skeptical", "social_proof"]
+    goal_tags: ["mentorship", "career_transition"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Multiple student outcomes specifically from the 1:1 personalized training."
+
+  - id: dea_trustpilot
+    title: "Trustpilot Reviews — Data Engineer Academy"
+    url: "https://www.trustpilot.com/review/dataengineeracademy.com"
+    format: review
+    pain_tags: ["trust", "skeptical", "scam_fear", "spouse_review"]
+    goal_tags: ["confidence", "social_proof"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Independent third-party Trustpilot reviews for skeptical buyers or partners."
+
+  # --- 3. SALARY / ROI / OBJECTIONS ---
+  - id: dea_roi_50k_to_350k
+    title: "$50K Data Analyst to $350K Engineer"
+    url: "https://www.youtube.com/watch?v=GKJh74NMzAI"
+    format: video
+    pain_tags: ["price", "roi", "budget", "underpaid", "analyst_ceiling"]
+    goal_tags: ["higher_comp", "data_engineering_role", "big_tech"]
+    stage_fit: ["strategy_call", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Concrete comp-jump math showing how quickly a DE salary pays back the program."
+
+  - id: dea_roi_chris_salary
+    title: "Chris Salary Breakdown Video (Loom)"
+    url: "https://www.loom.com/share/f60c12227ca54feb8310234592e42797"
+    format: video
+    pain_tags: ["price", "roi", "salary_skepticism", "budget", "justification"]
+    goal_tags: ["higher_comp", "big_tech"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Direct Loom from CEO Chris explaining real data engineering compensation bands."
+
+  - id: dea_roi_levels_fyi
+    title: "Levels.fyi Salary Benchmarking Tool"
+    url: "https://www.levels.fyi"
+    format: tool
+    pain_tags: ["salary_skepticism", "roi", "underpaid", "spouse_review"]
+    goal_tags: ["higher_comp", "big_tech", "negotiation"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Lets the prospect verify real Big Tech and data comp numbers themselves."
+
+  - id: dea_roi_cost_of_inaction
+    title: "Staying in the Wrong Role Is Costing You Millions"
+    url: "https://www.youtube.com/watch?v=2ITVujPMTVM"
+    format: video
+    pain_tags: ["procrastination", "timing", "not_ready", "stalling", "diy"]
+    goal_tags: ["higher_comp", "career_transition"]
+    stage_fit: ["10_day_future_close", "1_month_close", "3_month_close"]
+    pitch_angle: "Reframes waiting 6-12 months as lost compounding salary."
+
+  # --- 4. CAREER TRANSITION & JOB PATH ---
+  - id: dea_career_da_to_de
+    title: "Data Analyst to Data Engineer Roadmap"
+    url: "https://www.youtube.com/watch?v=JqgwkECEO18"
+    format: video
+    pain_tags: ["analyst_ceiling", "career_switch", "no_roadmap"]
+    goal_tags: ["career_transition", "data_engineering_role"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Step-by-step transition map for data analysts moving into DE."
+
+  - id: dea_career_resume_44
+    title: "44 Interviews from One Resume Fix"
+    url: "https://www.youtube.com/watch?v=eXZ4zaArb-M"
+    format: video
+    pain_tags: ["no_interviews", "ghosted", "resume_gaps", "job_search"]
+    goal_tags: ["more_interviews", "fast_job_land"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Hits the exact pain of sending hundreds of applications with zero callbacks."
+
+  - id: dea_career_resume_review
+    title: "Chris Reviewing a Data Engineer Resume"
+    url: "https://youtu.be/H6B8Jp2m-ow?si=7VA6aQ_AOkLvHM3m"
+    format: video
+    pain_tags: ["no_interviews", "resume_gaps", "job_search"]
+    goal_tags: ["more_interviews", "fast_job_land"]
+    stage_fit: ["10_day_future_close", "1_month_close"]
+    pitch_angle: "Shows the exact level of hands-on resume positioning DEA gives clients."
+
+  - id: dea_career_day_in_life
+    title: "Real Day in the Life of a Data Engineer (Lyft)"
+    url: "https://youtu.be/BYygesdV_iQ"
+    format: video
+    pain_tags: ["role_clarity", "career_switch", "curious"]
+    goal_tags: ["data_engineering_role", "big_tech"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "Gives early-stage or transitioning prospects a realistic look inside Big Tech DE."
+
+  - id: dea_career_optimal_role
+    title: "How to Choose the Optimal Data Role (Fastest Roadmap to $150K+)"
+    url: "https://youtu.be/dpRVUNkH1fc?feature=shared"
+    format: video
+    pain_tags: ["role_clarity", "career_switch", "no_roadmap"]
+    goal_tags: ["higher_comp", "career_transition"]
+    stage_fit: ["booked_followup_warmup", "1_month_close", "3_month_close"]
+    pitch_angle: "Helps prospects unsure between DA, DE, AI, or TPM pick the fastest $150K+ path."
+
+  - id: dea_career_pivot_video
+    title: "What It Is Like to Pivot Your Career in Data"
+    url: "https://drive.google.com/file/d/1Dno8MGMXyq--tpdk05fu3yuZmIUd-Lsq/view?usp=sharing"
+    format: video
+    pain_tags: ["career_switch", "imposter_syndrome", "non_de_background"]
+    goal_tags: ["career_transition", "data_engineering_role"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Explains DEA's teaching process and vision for career switchers."
+
+  # --- 5. TECHNICAL / SKILL-BUILDING ---
+  - id: dea_tech_de_2min
+    title: "Data Engineering Explained in 2 Minutes"
+    url: "https://www.youtube.com/watch?v=8UYTAazW1eY"
+    format: video
+    pain_tags: ["beginner", "role_clarity", "overwhelmed"]
+    goal_tags: ["learn_foundations", "career_transition"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "Quick, zero-jargon intro for beginners early in their transition."
+
+  - id: dea_tech_etl_elt
+    title: "ETL vs ELT Explained in 1 Hour"
+    url: "https://www.youtube.com/watch?v=afGwkleL9LA"
+    format: video
+    pain_tags: ["fundamentals", "skill_gaps", "beginner"]
+    goal_tags: ["learn_foundations", "upskill"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "Strong technical value-add for prospects needing core pipeline fundamentals."
+
+  - id: dea_tech_sql_mastery
+    title: "SQL Study Advice — How to Master SQL"
+    url: "https://www.loom.com/share/162abbcc33424ebaa78fcd7bf1d738e7"
+    format: video
+    pain_tags: ["sql_weakness", "failing_interviews", "skill_gaps"]
+    goal_tags: ["pass_interviews", "learn_foundations"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Actionable SQL study framework for prospects struggling with SQL rounds."
+
+  - id: dea_tech_python_full
+    title: "Python Full Course for Data Engineers (6+ Hours)"
+    url: "https://www.youtube.com/watch?v=ZvU7lupoXQE"
+    format: video
+    pain_tags: ["python_weakness", "skill_gaps", "coding_gap"]
+    goal_tags: ["upskill", "learn_foundations"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "High-value nurture asset for prospects who need Python for data engineering."
+
+  - id: dea_tech_python_roadmap
+    title: "How to Learn Python for Data Engineers Fast"
+    url: "https://www.youtube.com/watch?v=GRo-HX_Ova8"
+    format: video
+    pain_tags: ["python_weakness", "no_roadmap", "time_constraints"]
+    goal_tags: ["upskill", "structured_plan"]
+    stage_fit: ["10_day_future_close", "1_month_close"]
+    pitch_angle: "Focused Python roadmap without wasting time on irrelevant SWE topics."
+
+  - id: dea_tech_data_modeling_live
+    title: "Real-Time Data Modeling with Christopher Garzon"
+    url: "https://www.youtube.com/watch?v=29aLOBSvI2I"
+    format: video
+    pain_tags: ["data_modeling", "failing_interviews", "skill_gaps"]
+    goal_tags: ["pass_interviews", "upskill"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Live data modeling walkthrough showing how DEA coaches real interview scenarios."
+
+  - id: dea_tech_data_modeling_3step
+    title: "The Easiest Way to Ace the Data Modeling Interview (3-Step Guide)"
+    url: "https://www.youtube.com/watch?v=YFVhC3SK0A0"
+    format: video
+    pain_tags: ["data_modeling", "failing_interviews"]
+    goal_tags: ["pass_interviews", "big_tech"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Repeatable 3-step framework for data modeling interview rounds."
+
+  - id: dea_tech_aws_project
+    title: "The AWS Data Engineering Project Every Engineer Needs"
+    url: "https://www.youtube.com/watch?v=BjUgDWbF1Rs"
+    format: video
+    pain_tags: ["no_projects", "cloud_gap", "aws_gap", "portfolio"]
+    goal_tags: ["real_projects", "upskill"]
+    stage_fit: ["10_day_future_close", "1_month_close", "3_month_close"]
+    pitch_angle: "Gives prospects a real AWS portfolio project blueprint."
+
+  - id: dea_tech_aws_group
+    title: "Advanced AWS Session (Live DEA Group Lesson)"
+    url: "https://vimeo.com/933241779"
+    format: video
+    pain_tags: ["cloud_gap", "aws_gap", "what_is_included", "coaching_support"]
+    goal_tags: ["upskill", "senior_role"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Peek inside a real DEA coach-led AWS group session."
+
+  - id: dea_tech_snowflake_stream
+    title: "Real-Time Data Streaming with AWS & Snowflake"
+    url: "https://www.youtube.com/watch?v=-vNUYwJFo1A"
+    format: video
+    pain_tags: ["snowflake_gap", "no_projects", "cloud_gap"]
+    goal_tags: ["real_projects", "upskill"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "Architecture breakdown for prospects wanting hands-on Snowflake + AWS depth."
+
+  - id: dea_tech_dbt_project
+    title: "Build a Real-World DBT Project from Scratch"
+    url: "https://www.youtube.com/watch?v=xyuEIQ2Bl8A"
+    format: video
+    pain_tags: ["dbt_gap", "no_projects", "portfolio"]
+    goal_tags: ["real_projects", "upskill"]
+    stage_fit: ["1_month_close", "3_month_close"]
+    pitch_angle: "End-to-end DBT, Postgres, Airflow, and Docker project walkthrough."
+
+  # --- 6. SYSTEM DESIGN, LEADERSHIP & MOCK INTERVIEWS ---
+  - id: dea_sysdesign_basics
+    title: "System Design Playlist (Foundations)"
+    url: "https://www.youtube.com/playlist?list=PLcJUq89K3GwVcgyFllvi2-rGADZRr-vx-"
+    format: playlist
+    pain_tags: ["system_design", "failing_interviews", "senior_transition"]
+    goal_tags: ["pass_interviews", "senior_role", "big_tech"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close", "1_month_close"]
+    pitch_angle: "Structured system design prep for mid-to-senior DE interviews."
+
+  - id: dea_sysdesign_500k
+    title: "10 System Design Interview Tips That Got Me to $500K"
+    url: "https://www.youtube.com/watch?v=LZ39pzyzEfk"
+    format: video
+    pain_tags: ["system_design", "comp_ceiling", "senior_transition"]
+    goal_tags: ["big_tech", "higher_comp", "pass_interviews"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Directly targets senior engineers aiming for $250K-$500K Big Tech comp."
+
+  - id: dea_mock_bigtech
+    title: "Advanced Big Tech Mock Interview with Chris (System Design + ETL)"
+    url: "https://fathom.video/share/WUiHGnRpbM6-aeoMF9_hjP78Ts7XwsZi"
+    format: video
+    pain_tags: ["failing_interviews", "system_design", "advanced_prep", "diamond_fit"]
+    goal_tags: ["big_tech", "pass_interviews", "senior_role"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Shows exact 1:1 mock interview caliber for senior and Diamond prospects."
+
+  - id: dea_mock_data_modeling
+    title: "Data Modeling Frameworks / Mock Interview with Chris"
+    url: "https://fathom.video/share/1TRs4A8akDGks1FqMUX6oHFwyfSVPztv"
+    format: video
+    pain_tags: ["data_modeling", "failing_interviews"]
+    goal_tags: ["pass_interviews", "senior_role"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Real Fathom recording of Chris coaching data modeling frameworks."
+
+  - id: dea_mock_tpm
+    title: "TPM Role Mock Interview with Chris"
+    url: "https://fathom.video/share/r_gs1xSd2yaKTtCorZJosC9qUjZXiNfn"
+    format: video
+    pain_tags: ["tpm_prep", "non_coding", "leadership_path", "failing_interviews"]
+    goal_tags: ["tpm_role", "leadership", "pass_interviews"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Real TPM mock interview for PMs and leadership-track prospects."
+
+  - id: dea_mock_faang_sql
+    title: "FAANG SQL Mock Interview That Got the Job"
+    url: "https://www.youtube.com/watch?v=b44jV3XmAJk"
+    format: video
+    pain_tags: ["sql_weakness", "failing_interviews"]
+    goal_tags: ["big_tech", "pass_interviews"]
+    stage_fit: ["booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Shows the bar for FAANG SQL rounds and how DEA trains for them."
+
+  - id: dea_mock_tech_round
+    title: "Live Data Engineer Mock Interview (Spark, Airflow, Cloud)"
+    url: "https://www.youtube.com/watch?v=cA9JjTgW_rU"
+    format: video
+    pain_tags: ["failing_interviews", "spark_gap", "cloud_gap"]
+    goal_tags: ["pass_interviews", "data_engineering_role"]
+    stage_fit: ["10_day_future_close", "1_month_close"]
+    pitch_angle: "Full technical round simulation covering Spark, Airflow, and cloud."
+
+  - id: dea_senior_sahil_lead
+    title: "SME Sahil (Director): Essential Skills for Senior DE / Lead / Director Roles"
+    url: "https://drive.google.com/file/d/1_3OlnSaOrM42DXsJW_inv4hMHhVse6q8/view?usp=sharing"
+    format: video
+    pain_tags: ["leadership_path", "executive_fit", "diamond_fit", "comp_ceiling"]
+    goal_tags: ["leadership", "executive_role", "higher_comp"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "Director-level SME breakdown for Tech Lead, Manager, and Director prospects."
+
+  - id: dea_senior_azmat_arch
+    title: "SME Azmat (Solution Architect): Staff DE & Solution Architect Roles"
+    url: "https://drive.google.com/file/d/16op9v105g4jdzqlD_RlZv0jstrUHXEHA/view?usp=sharing"
+    format: video
+    pain_tags: ["senior_transition", "diamond_fit", "system_design"]
+    goal_tags: ["senior_role", "executive_role", "higher_comp"]
+    stage_fit: ["strategy_call", "booked_followup_warmup", "10_day_future_close"]
+    pitch_angle: "15+ YOE Solution Architect explaining what separates Staff/Architect hires."

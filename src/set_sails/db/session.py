@@ -6,7 +6,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from sales_ai.db.models import Base
+from set_sails.db.models import Base
 
 
 def make_engine(url: str) -> AsyncEngine:

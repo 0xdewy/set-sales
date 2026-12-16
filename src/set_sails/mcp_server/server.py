@@ -9,12 +9,12 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from sqlalchemy import select
 
-from sales_ai.agents import rep_agent
-from sales_ai.approvals import queue
-from sales_ai.db.models import ApprovalItem, CallCard, EodReport, utcnow
-from sales_ai.deps import Deps
-from sales_ai.schemas.approvals import ApprovalOut
-from sales_ai.workflows import reporting, revenue
+from set_sails.agents import rep_agent
+from set_sails.approvals import queue
+from set_sails.db.models import ApprovalItem, CallCard, EodReport, utcnow
+from set_sails.deps import Deps
+from set_sails.schemas.approvals import ApprovalOut
+from set_sails.workflows import reporting, revenue
 
 
 def _out(item: ApprovalItem) -> dict:
@@ -22,7 +22,7 @@ def _out(item: ApprovalItem) -> dict:
 
 
 def build_mcp(deps: Deps) -> MCPServer:
-    mcp = MCPServer("sales-ai")
+    mcp = MCPServer("set-sails")
 
     @mcp.tool()
     async def list_approvals(rep_slug: str | None = None, status: str = "pending") -> list[dict]:
@@ -96,21 +96,21 @@ def build_mcp(deps: Deps) -> MCPServer:
         today = utcnow().date()
         date_end = date_end or (today + timedelta(days=1)).isoformat()
         date_start = date_start or today.isoformat()
-        inputs = await reporting.ceo_brief_inputs(deps, date.fromisoformat(date_start[:10])
-                                                  .isoformat(), utcnow())
-        report = await deps.close.get_activity_report(deps.settings.close_org_id, date_start,
-                                                      date_end)
-        return {"close_activity_report": report, "stale_approvals": inputs.stale_approvals,
+        inputs = await reporting.ceo_brief_inputs(
+            deps, date.fromisoformat(date_start[:10]).isoformat(), utcnow(),
+            date_start=date_start, date_end=date_end)
+        return {"close_activity_report": inputs.close_activity_report,
+                "stale_approvals": inputs.stale_approvals,
                 "cold_deals_by_bucket": inputs.cold_deals_by_bucket}
 
     return mcp
 
 
 def main() -> None:
-    """stdio entry point (`sales-ai-mcp`)."""
+    """stdio entry point (`set-sails-mcp`)."""
     import asyncio
 
-    from sales_ai.main import build_deps
+    from set_sails.main import build_deps
 
     deps = asyncio.run(build_deps())
     build_mcp(deps).run("stdio")

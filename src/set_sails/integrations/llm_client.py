@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Protocol
 
-from sales_ai.config import Settings
+from set_sails.config import Settings
 
 
 class LLMClient(Protocol):
@@ -46,7 +46,23 @@ class AnthropicLLMClient:
         return _parse("".join(b.text for b in resp.content if b.type == "text"))
 
 
+DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+
+
 def make_llm_client(settings: Settings) -> LLMClient:
     if settings.llm_provider == "anthropic":
         return AnthropicLLMClient(settings.llm_api_key)
+    if settings.uses_deepseek:
+        return OpenAILLMClient(
+            settings.deepseek_api_key or settings.llm_api_key,
+            base_url=settings.llm_base_url or DEEPSEEK_BASE_URL,
+        )
     return OpenAILLMClient(settings.llm_api_key, base_url=settings.llm_base_url)
+
+
+def resolve_model(settings: Settings, configured_model: str) -> str:
+    """Map OpenAI default model names to DeepSeek when auto-routing via DEEPSEEK_API_KEY."""
+    if settings.uses_deepseek and configured_model.startswith(("gpt-", "o1", "o3")):
+        return DEEPSEEK_DEFAULT_MODEL
+    return configured_model
