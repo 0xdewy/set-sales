@@ -5,39 +5,27 @@ description: Sales co-pilot for $12k-$50k Data Engineer Academy high-ticket call
 
 # Closer
 
-Follow [playbook.md](playbook.md) for all sales advice. Scripts live in `scripts/` and use Python 3.9+ stdlib only.
+Follow [playbook.md](playbook.md) for all Data Engineer Academy ($12k–$50k) sales advice. Scripts live in `scripts/` and use Python 3.9+ stdlib only.
 
-Configure any OpenAI-compatible LLM via `CLOSER_LLM_URL`, `CLOSER_LLM_MODEL`, and `CLOSER_LLM_API_KEY` (or `OPENAI_API_KEY`). Defaults to local Ollama (`http://127.0.0.1:11434/v1`).
+## Core Rules
+- Run all `scripts/closer.py` commands yourself. Never ask the rep to run CLI commands.
+- Open HTML briefs and reports automatically when they help the rep act faster.
+- Never print a generic feature menu on startup. Never ambush the rep with an unrequested roleplay.
+- Never send emails, SMS, or CRM writes without explicit approval.
 
-## Install for local harnesses
-- Link skill into Claude, Codex, and Antigravity plus `~/.local/bin/closer`:
+## Startup Router (Run First)
+1. Check workspace state with one command:
+   `python3 scripts/closer.py status`
+2. Read **only** the matching lifecycle guide:
+   - `state == "first_run"` → [guides/lifecycle/first-run.md](guides/lifecycle/first-run.md)
+   - `state == "returning"` → [guides/lifecycle/returning.md](guides/lifecycle/returning.md)
+
+## Workflow Guides (Read Only When Needed)
+- Pre-call brief & CRM prep → [guides/workflows/prep.md](guides/workflows/prep.md)
+- Post-call recaps & native OS reminders → [guides/workflows/followup.md](guides/workflows/followup.md)
+- Call teardowns, persona mining, playbook arena, & roleplay → [guides/workflows/review.md](guides/workflows/review.md)
+
+## Setup & LLM Config
+- Install links into Claude, Codex, Antigravity, and `~/.local/bin/closer` (`closer.cmd` on Windows):
   `python3 scripts/closer.py install --target all --bin`
-- Remove links: `python3 scripts/closer.py install --uninstall --bin`
-
-## Prepare for a call
-1. Collect what the user knows: current role/comp, target role, past attempts, runway, partner, weekly hours.
-2. Write `brief.json` (keys: `title`, then sections like `Goal`, `Discovery Questions`, `Likely Objections`, `Recommended Tier`).
-3. Render and open: `python3 scripts/closer.py brief brief.json > brief.html && python3 scripts/closer.py view brief.html`.
-
-## Follow up & native timers
-1. Draft a concise peer-to-peer recap (under 150 words). Never send without user approval.
-2. Set native OS timers (`systemd --user` on Linux, `launchd` on macOS, detached fallback):
-   `python3 scripts/closer.py remind 25m "Check Fathom recording" --open brief.html`
-3. Use `10d`, `30d`, `90d` for the no-show track.
-4. Manage timers with `closer.py list`, `closer.py cancel <id>`, and `closer.py check`.
-
-## Call teardown (transcripts -> exact fixes)
-- Grade one call or a whole folder of `.json`/`.txt`/`.md` transcripts on the 7-dimension high-ticket rubric:
-  `python3 scripts/closer.py teardown transcripts/ --html teardown.html --open`
-
-## Mine real buyer personas (drop-in when real transcripts arrive)
-- Extract real buyer profiles, hidden doubts, and objections from real calls:
-  `python3 scripts/closer.py extract-personas transcripts/ --out personas.json`
-
-## Text-to-text playbook arena (A/B test playbooks)
-- Pit two markdown playbooks against realistic buyers in full natural-language calls, judged on rubric score, advance rate, clean disqualification, and regret risk:
-  `python3 scripts/closer.py arena playbook.md playbook_v2.md --personas personas.json --html arena.html --open`
-
-## Live rep roleplay
-- Practice tough objections in the terminal and get an instant call teardown:
-  `python3 scripts/closer.py roleplay qa_toronto_skeptic --personas samples/personas.json`
+- Configure any OpenAI-compatible LLM via `CLOSER_LLM_URL`, `CLOSER_LLM_MODEL`, and `CLOSER_LLM_API_KEY` (or `OPENAI_API_KEY`). Defaults to local Ollama (`http://127.0.0.1:11434/v1`).
