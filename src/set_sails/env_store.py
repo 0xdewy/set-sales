@@ -32,7 +32,21 @@ def update_env(updates: dict[str, str], path: Path = ENV_PATH) -> None:
         out.append(line)
     for k, v in remaining.items():
         out.append(f"{k}={v}")
-    path.write_text("\n".join(out) + "\n")
+    content = "\n".join(out) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
     try:
         os.chmod(path, 0o600)
     except OSError:

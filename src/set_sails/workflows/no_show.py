@@ -59,7 +59,11 @@ async def enter_bucket(deps: Deps, lead_id: str, rep_slug: str, key: str, now: d
 async def run_bucket_escalate(deps: Deps, job: ScheduledJob, now: datetime | None = None) -> None:
     now = now or utcnow()
     p = job.payload_json
-    if await deps.close.list_meetings(starts_after=now, lead_id=p["lead_id"]):
+    future_meetings = [
+        m for m in await deps.close.list_meetings(starts_after=now, lead_id=p["lead_id"])
+        if m.get("status") not in {"canceled", "cancelled", "declined"}
+    ]
+    if future_meetings:
         return  # a call is booked: stop escalating
     await cancel_cadence(deps, p["lead_id"])
     await enter_bucket(deps, p["lead_id"], p["rep_slug"], p["to"], now)

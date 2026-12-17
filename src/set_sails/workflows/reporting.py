@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from set_sails.agents import pm_agent
 from set_sails.approvals.queue import OUTBOUND
@@ -29,27 +30,50 @@ STALE_APPROVAL = timedelta(hours=4)
 async def _upsert_report(deps: Deps, report_date: str, rep_slug: str | None, report_type: str,
                          **values) -> EodReport:
     async with deps.sessions() as s:
-        row = await s.scalar(select(EodReport).where(
+        stmt = select(EodReport).where(
             EodReport.report_date == report_date, EodReport.report_type == report_type,
-            EodReport.rep_slug.is_(None) if rep_slug is None else EodReport.rep_slug == rep_slug))
+            EodReport.rep_slug.is_(None) if rep_slug is None else EodReport.rep_slug == rep_slug)
+        row = await s.scalar(stmt)
         if row is None:
             row = EodReport(report_date=report_date, rep_slug=rep_slug, report_type=report_type)
             s.add(row)
         for k, v in values.items():
             setattr(row, k, v)
-        await s.commit()
+        try:
+            await s.commit()
+        except IntegrityError:
+            await s.rollback()
+            row = await s.scalar(stmt)
+            if row is None:
+                raise
+            for k, v in values.items():
+                setattr(row, k, v)
+            await s.commit()
         return row
 
 
-async def rep_eod_metrics(deps: Deps, rep_slug: str, report_date: str) -> RepEodMetrics:
+async def rep_eod_metrics(
+    deps: Deps, rep_slug: str, report_date: str,
+    meetings_cache: list[dict] | None = None,
+) -> RepEodMetrics:
     rep = deps.ws.roster.rep(rep_slug)
     start = datetime.combine(date.fromisoformat(report_date), time(), ZoneInfo(rep.timezone))
     end = start + timedelta(days=1)
-    meetings = (
-        [m for m in await deps.close.list_meetings(starts_after=start, ends_before=end)
-         if m.get("user_id") == rep.close_user_id]
-        if deps.close_ready else []
-    )
+    if meetings_cache is not None:
+        from set_sails.integrations.close_client import parse_dt
+
+        meetings = [
+            m for m in meetings_cache
+            if m.get("user_id") == rep.close_user_id
+            and m.get("starts_at")
+            and start <= parse_dt(m["starts_at"]) < end
+        ]
+    else:
+        meetings = (
+            [m for m in await deps.close.list_meetings(starts_after=start, ends_before=end)
+             if m.get("user_id") == rep.close_user_id]
+            if deps.close_ready else []
+        )
     async with deps.sessions() as s:
         cards = await s.scalar(select(func.count()).select_from(CallCard).where(
             CallCard.rep_slug == rep_slug, CallCard.created_at.between(start, end)))

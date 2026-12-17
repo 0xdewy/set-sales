@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from set_sails.deps import Deps
+from set_sails.integrations.llm_client import resolve_model
 from set_sails.schemas.call_card import CallCardSchema
 from set_sails.schemas.webhooks import FathomMeeting
 
@@ -23,7 +24,7 @@ Rules:
 
 def transcript_text(meeting: FathomMeeting) -> str:
     return "\n".join(
-        f"[{t.get('timestamp', '')}] {t.get('speaker', {}).get('display_name', '?')}: {t.get('text', '')}"
+        f"[{t.get('timestamp', '')}] {(t.get('speaker') or {}).get('display_name', '?')}: {t.get('text', '')}"
         for t in meeting.transcript or [])
 
 
@@ -32,5 +33,6 @@ async def compact(deps: Deps, meeting: FathomMeeting) -> CallCardSchema:
     system = SYSTEM.format(schema=json.dumps(CallCardSchema.model_json_schema()),
                            tags=", ".join(tags))
     user = f"Call title: {meeting.title}\n\nTranscript:\n{transcript_text(meeting)}"
-    data = await deps.llm.complete_json(deps.settings.llm_model_closer, system, user, max_tokens=700)
+    model = resolve_model(deps.settings, deps.settings.llm_model_closer)
+    data = await deps.llm.complete_json(model, system, user, max_tokens=700)
     return CallCardSchema.model_validate(data)

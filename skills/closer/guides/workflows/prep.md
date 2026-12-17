@@ -60,8 +60,7 @@ Use this structured schema:
 ```
 
 ## 4. Render, Open & Schedule T-10m Auto-Pop
-Run these commands yourself:
-1. `python3 scripts/closer.py brief ~/.closer/briefs/<slug>.json > ~/.closer/briefs/<slug>.html`
-2. `python3 scripts/closer.py view ~/.closer/briefs/<slug>.html`
-3. If `starts_at` is >10 minutes away, schedule the T-10m cockpit pop-up:
+Run these commands yourself (use `python` on Windows, `python3` on macOS/Linux):
+1. `python3 scripts/closer.py brief ~/.closer/briefs/<slug>.json --html ~/.closer/briefs/<slug>.html --open`
+2. If `starts_at` is >10 minutes away, schedule the T-10m cockpit pop-up:
    `python3 scripts/closer.py remind-call "<starts_at_iso>" "<Lead Name>" --open ~/.closer/briefs/<slug>.html`

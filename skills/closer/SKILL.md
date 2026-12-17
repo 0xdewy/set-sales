@@ -9,6 +9,7 @@ Follow [playbook.md](playbook.md) for all Data Engineer Academy ($12k–$50k) sa
 
 ## Core Rules
 - Run all `scripts/closer.py` commands yourself. Never ask the rep to run CLI commands.
+- Use `python3` on macOS/Linux and `python` (or `py -3`) on Windows. Avoid shell `>` redirection for HTML; pass `--html <path> --open`.
 - Open HTML briefs and reports automatically when they help the rep act faster.
 - Never print a generic feature menu on startup. Never ambush the rep with an unrequested roleplay.
 - Never send emails, SMS, or CRM writes without explicit approval.

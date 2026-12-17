@@ -91,7 +91,10 @@ class Roster(BaseModel):
 
     def rep_by(self, **kw: str) -> Rep | None:
         for r in self.reps:
-            if all(getattr(r, k) == v for k, v in kw.items()):
+            if all(
+                (str(getattr(r, k) or "").lower() == str(v or "").lower() if k == "email" else getattr(r, k) == v)
+                for k, v in kw.items()
+            ):
                 return r
         return None
 

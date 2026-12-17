@@ -196,12 +196,34 @@ async def audit_stage_read_only(
     now: datetime | None = None,
 ) -> list[dict]:
     """Read-only pipeline hygiene audit using top-level custom.cf_* and targeted activity queries."""
+    import asyncio
+
     now = now or datetime.now(timezone.utc)
     opps = await client.list_opportunities(status_id=status_id, limit=limit)
+    sem = asyncio.Semaphore(5)
+    lead_cache: dict[str, tuple[dict, list[dict], list[dict]]] = {}
+
+    async def _fetch_lead_bundle(lead_id: str) -> tuple[dict, list[dict], list[dict]]:
+        if lead_id in lead_cache:
+            return lead_cache[lead_id]
+        async with sem:
+            if lead_id in lead_cache:
+                return lead_cache[lead_id]
+            lead, strat, acts = await asyncio.gather(
+                client.get_lead(lead_id),
+                client.list_custom_activities(lead_id, ACT_STRATEGY_CALL, limit=1),
+                client.list_recent_activities(lead_id, limit=20),
+            )
+            lead_cache[lead_id] = (lead, strat, acts)
+            return lead, strat, acts
+
+    unique_leads = list(dict.fromkeys(opp["lead_id"] for opp in opps))
+    await asyncio.gather(*(_fetch_lead_bundle(lid) for lid in unique_leads))
+
     findings: list[dict] = []
     for opp in opps:
         lead_id = opp["lead_id"]
-        lead = await client.get_lead(lead_id)
+        lead, strat, acts = lead_cache[lead_id]
         issues: list[str] = []
         exp_close = lead.get("custom.cf_yCSjF3Z5C9FYnP09PUIUnFy62jcsJwOlkAhgdraVnaw")
         if not exp_close:
@@ -212,10 +234,8 @@ async def audit_stage_read_only(
                     issues.append(f"past_due_expected_close:{exp_close}")
             except ValueError:
                 issues.append(f"invalid_expected_close:{exp_close}")
-        strat = await client.list_custom_activities(lead_id, ACT_STRATEGY_CALL, limit=1)
         if not strat:
             issues.append("missing_strategy_call_log")
-        acts = await client.list_recent_activities(lead_id, limit=20)
         comms = [a for a in acts if a.get("_type") in ("Email", "SMS", "Call")]
         last_out = next((a for a in comms if a.get("direction") in ("outgoing", "outbound")), None)
         if last_out is None:

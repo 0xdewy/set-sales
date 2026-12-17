@@ -5,6 +5,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 S = pathlib.Path(__file__).parent.parent / "skills" / "closer" / "scripts"
 SKILL_ROOT = S.parent
 SAMPLES = SKILL_ROOT / "samples"
@@ -158,15 +160,19 @@ def _decode_ps(cmd):
 def test_windows_notify_uses_encoded_powershell_toast(monkeypatch):
     calls = []
     monkeypatch.setattr(closer.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(closer.shutil, "which", lambda name: "powershell.exe" if name == "powershell" else None)
-    monkeypatch.setattr(closer.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    # Even when pwsh is installed, WinRT toast must prefer Windows PowerShell 5.1
+    monkeypatch.setattr(closer.shutil, "which", lambda name: f"{name}.exe" if name in ("pwsh", "powershell") else None)
+    monkeypatch.setattr(closer.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
 
     closer.notify("Call <Marcus> & 'Sarah' in 10m")
     assert len(calls) == 1
-    assert calls[0][0] == "powershell.exe"
-    decoded = _decode_ps(calls[0])
+    cmd, kw = calls[0]
+    assert cmd[0] == "powershell.exe"
+    assert "creationflags" in kw
+    decoded = _decode_ps(cmd)
     assert "ToastNotificationManager" in decoded
-    assert "Call &lt;Marcus&gt; &amp; 'Sarah' in 10m" in decoded
+    assert "Call &lt;Marcus&gt; &amp; ''Sarah'' in 10m" in decoded
+    assert "WindowsPowerShell\\v1.0\\powershell.exe" in decoded
 
 
 def test_windows_schedule_and_cleanup_native(monkeypatch):
@@ -632,3 +638,122 @@ def test_stale_v1_briefs_and_missing_cockpit_sections_warning(tmp_path, monkeypa
     captured = capsys.readouterr()
     assert "warning: brief is missing rich cockpit sections" in captured.err
     assert "<!-- closer-cockpit-v2 -->" in captured.out
+
+
+def test_audit_regressions_xss_postcall_engine_and_teardown_brain(tmp_path, monkeypatch):
+    # 1. URL scheme XSS blocked across brief_html & battleplan_html
+    doc = closer.brief_html({
+        "title": "XSS Check",
+        "close_url": "javascript:alert(1)",
+        "meeting_url": "javascript:alert(2)",
+        "linkedin_url": "data:text/html,evil",
+        "resources": [{"title": "Bad", "url": "javascript:alert(3)"}],
+    })
+    assert "javascript:" not in doc
+    assert "data:text/html" not in doc
+
+    bp = closer.battleplan_html({
+        "rep": "Jordon",
+        "calls": [{"lead_name": "Vic", "brief_html": "javascript:alert(1)", "meeting_url": "javascript:alert(2)", "close_url": "javascript:alert(3)"}],
+        "stale_deals": [{"lead_name": "A", "close_url": "javascript:alert(4)", "bump": "Hi"}],
+    })
+    assert "javascript:" not in bp
+
+    # 2. postcall handles Fathom list JSON + dict speaker + blank lead name
+    fathom_list = tmp_path / "fathom.json"
+    fathom_list.write_text(
+        json.dumps([
+            {"speaker": {"display_name": "Vic"}, "text": "My current salary is $250k and I want a director role in 30 days."},
+        ]),
+        encoding="utf-8",
+    )
+    pkg = closer.build_postcall_package(str(fathom_list), lead_name="   ")
+    assert any("$250k" in q for q in pkg["buyer_quotes"])
+    assert "Hi there," in pkg["recap_email"]
+
+    # 3. engine money & safe float normalization
+    turn = engine._parse_buyer_turn(json.dumps({"reply": "Let's enroll", "status": "buy", "price_agreed": "$22,500"}))
+    assert turn["status"] == "buy" and turn["price_agreed"] == 22500
+    td = engine._normalize_teardown(
+        {"scores": {"frame_and_rapport": None, "discovery_depth": "N/A"}, "overall_score": "85%", "regret_risk": None},
+        {"call_id": "c1", "rep": "Jordon", "prospect": "Vic", "outcome": "won", "price": 0},
+    )
+    assert td["overall_score"] == 85 and td["scores"]["frame_and_rapport"] == 5 and td["regret_risk"] == 0.2
+
+    # 4. teardown --save-brain persists real blockers & winning lines
+    monkeypatch.setattr(closer, "BRAIN_STORE", str(tmp_path / "brain.json"))
+    def fake_td_llm(messages, temperature=0.2, max_tokens=1100, json_mode=False):
+        return json.dumps({
+            "scores": {k: 8 for k in engine.RUBRIC_KEYS},
+            "overall_score": 82,
+            "regret_risk": 0.15,
+            "deal_diagnosis": "Strong discovery, missed spouse check.",
+            "turning_points": [{"quote": "What happens in 6 months if nothing changes?", "impact": "positive", "why": "Surfaced urgency", "better_line": ""}],
+            "objections_detected": [{"type": "spouse", "quote": "Need to ask my wife", "handled": False}],
+            "coaching_drills": ["Ask spouse alignment before quoting price."],
+            "followup_draft": "Recap.",
+        })
+    monkeypatch.setattr(engine, "make_llm", lambda **kw: fake_td_llm)
+    closer.main(["teardown", str(SAMPLES / "transcripts" / "sample_won_20k.json"), "--save-brain"])
+    brain = closer.query_brain()
+    assert brain["total_logged"] == 1
+    assert brain["top_blockers"][0][0] == "spouse"
+    assert any("6 months" in w["line"] for w in brain["winning_lines"])
+
+    # 5. seconds() validation
+    assert closer.seconds("10M") == 600
+    with pytest.raises(ValueError):
+        closer.seconds("0m")
+    with pytest.raises(ValueError):
+        closer.seconds("bad")
+
+
+def test_cross_platform_brief_html_flag_tilde_and_macos_windows_helpers(tmp_path, monkeypatch):
+    # 1. brief --html --open expands ~ and writes UTF-8 without shell redirection
+    monkeypatch.setattr(closer.os.path, "expanduser", lambda p: str(p).replace("~", str(tmp_path)))
+    opened = []
+    monkeypatch.setattr(closer.webbrowser, "open", opened.append)
+
+    brief_json = tmp_path / "briefs" / "vic.json"
+    brief_json.parent.mkdir(parents=True)
+    brief_json.write_text(
+        json.dumps({
+            "title": "Vic — 4:15 PM CT",
+            "verdict": "VERIFY FIT",
+            "xray": {"facts": ["23 yrs · Director"]},
+            "questions": ["Scope fit?"],
+            "branches": [{"kind": "pitch", "label": "PITCH", "if": "fit", "then": "close"}],
+            "offer": {"recommended": "Diamond ($50k)"},
+            "roi": {"current_comp": 200000, "target_comp": 280000, "price": 50000},
+            "objections": [{"label": "DIY", "rebuttal": "Fair — test it."}],
+        }),
+        encoding="utf-8",
+    )
+    closer.main(["brief", "~/briefs/vic.json", "--html", "~/briefs/vic.html", "--open"])
+    out_html = (tmp_path / "briefs" / "vic.html").read_text(encoding="utf-8")
+    assert "Vic — 4:15 PM CT" in out_html
+    assert len(opened) == 1 and opened[0].startswith("file:///")
+
+    # 2. Windows pythonw.exe preference in Task Scheduler & normalized paths for mklink
+    fake_py_dir = tmp_path / "py"
+    fake_py_dir.mkdir()
+    fake_py = fake_py_dir / "python.exe"
+    fake_pyw = fake_py_dir / "pythonw.exe"
+    fake_py.write_text("", encoding="utf-8")
+    fake_pyw.write_text("", encoding="utf-8")
+    monkeypatch.setattr(closer.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(closer.sys, "executable", str(fake_py))
+    assert closer._win_pythonw_exe() == str(fake_pyw)
+
+    # 3. macOS launchd plist preserves CLOSER_HOME & osascript quotes cleanly
+    monkeypatch.setattr(closer.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(closer.shutil, "which", lambda name: "/bin/launchctl" if name == "launchctl" else None)
+    monkeypatch.setenv("CLOSER_HOME", str(tmp_path / "custom_home"))
+    mac_calls = []
+    monkeypatch.setattr(closer.subprocess, "run", lambda cmd, **kw: mac_calls.append(cmd))
+    item = {"id": "mac-env", "due": 1700000000, "msg": 'Call "Vic" in 10m', "open": None}
+    assert closer._schedule_native(item, 120) == "launchd"
+    plist = (tmp_path / "Library/LaunchAgents/com.closer.timer.mac-env.plist").read_text(encoding="utf-8")
+    assert "CLOSER_HOME" in plist and "custom_home" in plist
+    closer.notify('Call "Vic" in 10m')
+    assert any(c[0] == "osascript" and '\\"Vic\\"' in c[2] for c in mac_calls)

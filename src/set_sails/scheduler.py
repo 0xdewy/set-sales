@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from set_sails.db.models import ScheduledJob, utcnow
 from set_sails.deps import Deps
@@ -29,7 +30,15 @@ async def schedule_job(
             job = ScheduledJob(dedupe_key=dedupe_key, job_type=job_type, run_at=run_at,
                                payload_json=payload)
             s.add(job)
-        elif job.status == "pending" or (revive and job.status != "running"):
+            try:
+                await s.commit()
+                return job
+            except IntegrityError:
+                await s.rollback()
+                job = await s.scalar(select(ScheduledJob).where(ScheduledJob.dedupe_key == dedupe_key))
+                if job is None:
+                    raise
+        if job.status == "pending" or (revive and job.status != "running"):
             job.run_at, job.payload_json, job.status, job.attempts = run_at, payload, "pending", 0
         await s.commit()
         return job

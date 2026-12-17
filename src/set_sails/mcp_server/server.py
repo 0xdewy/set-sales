@@ -25,13 +25,16 @@ def build_mcp(deps: Deps) -> MCPServer:
     mcp = MCPServer("set-sails")
 
     @mcp.tool()
-    async def list_approvals(rep_slug: str | None = None, status: str = "pending") -> list[dict]:
+    async def list_approvals(
+        rep_slug: str | None = None, status: str = "pending", limit: int = 100,
+    ) -> list[dict]:
         """List approval queue items with previews."""
         q = select(ApprovalItem).where(ApprovalItem.status == status)
         if rep_slug:
             q = q.where(ApprovalItem.rep_slug == rep_slug)
         async with deps.sessions() as s:
-            return [_out(i) for i in (await s.scalars(q.order_by(ApprovalItem.created_at))).all()]
+            rows = (await s.scalars(q.order_by(ApprovalItem.created_at).limit(max(1, min(limit, 500))))).all()
+            return [_out(i) for i in rows]
 
     @mcp.tool()
     async def decide_approval(

@@ -49,12 +49,17 @@ def call_outcome_done_blocks(text: str) -> list[dict]:
     return [_context(text)]
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _preview(item: ApprovalItem) -> str:
     p = item.payload_json
     if item.action_type == "send_email":
-        return f"*To:* {', '.join(p.get('to', []))}\n*Subject:* {p.get('subject')}\n\n{p.get('body')}"
+        raw = f"*To:* {', '.join(p.get('to', []))}\n*Subject:* {p.get('subject')}\n\n{p.get('body')}"
+        return _clip(raw, 2950)
     if item.action_type == "send_sms":
-        return f"*To:* {p.get('remote_phone')}\n\n{p.get('text')}"
+        return _clip(f"*To:* {p.get('remote_phone')}\n\n{p.get('text')}", 2950)
     preview = p.get("preview", {})
     return (f"*Amount:* ${p['amount_cents'] / 100:,.2f}  *Payout preview:* "
             f"${preview.get('payout_cents', 0) / 100:,.2f} ({preview.get('rate_percent')}%)")
@@ -92,7 +97,7 @@ def edit_modal(item: ApprovalItem) -> dict:
     blocks.append({"type": "input", "block_id": "body", "label": {
         "type": "plain_text", "text": "Message"}, "element": {
         "type": "plain_text_input", "action_id": "value", "multiline": True,
-        "initial_value": p.get("body") or p.get("text") or ""}})
+        "initial_value": _clip(str(p.get("body") or p.get("text") or ""), 3000)}})
     return {"type": "modal", "callback_id": "approval_edit_modal", "private_metadata": item.id,
             "title": {"type": "plain_text", "text": "Edit draft"},
             "submit": {"type": "plain_text", "text": "Approve & send"}, "blocks": blocks}

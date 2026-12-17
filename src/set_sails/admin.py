@@ -20,6 +20,7 @@ import secrets
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -174,8 +175,15 @@ def _client_ip(request: Request) -> str:
 def _check_rate_limit(request: Request) -> None:
     now = time.monotonic()
     ip = _client_ip(request)
+    if len(_AUTH_FAILURES) > 1000:
+        for k in list(_AUTH_FAILURES.keys()):
+            if not any(now - t < AUTH_WINDOW_SECONDS for t in _AUTH_FAILURES[k]):
+                _AUTH_FAILURES.pop(k, None)
     recent = [t for t in _AUTH_FAILURES.get(ip, []) if now - t < AUTH_WINDOW_SECONDS]
-    _AUTH_FAILURES[ip] = recent
+    if recent:
+        _AUTH_FAILURES[ip] = recent
+    else:
+        _AUTH_FAILURES.pop(ip, None)
     if len(recent) >= AUTH_MAX_FAILURES:
         raise HTTPException(429, "Too many failed login attempts. Try again in 5 minutes.")
 
@@ -462,8 +470,18 @@ async def _render_setup(deps: Deps, request: Request) -> str:
     channels: list[tuple[str, str]] = []
     if slack_ok:
         try:
-            resp = await deps.slack.conversations_list(types="public_channel,private_channel", limit=200)
-            channels = sorted((c["id"], f'#{c["name"]}') for c in resp.get("channels", []))
+            cursor = None
+            raw_channels: list[dict] = []
+            for _ in range(10):
+                kw: dict[str, Any] = {"types": "public_channel,private_channel", "limit": 200}
+                if cursor:
+                    kw["cursor"] = cursor
+                resp = await deps.slack.conversations_list(**kw)
+                raw_channels.extend(resp.get("channels", []))
+                cursor = (resp.get("response_metadata") or {}).get("next_cursor")
+                if not cursor:
+                    break
+            channels = sorted((c["id"], f'#{c["name"]}') for c in raw_channels)
         except Exception:
             channels = []
 
@@ -706,8 +724,18 @@ async def _render_team(deps: Deps, discover: bool) -> str:
             errs.append("Connect Close in Connections to pull Close users.")
         if deps.settings.slack_bot_token.removeprefix("xoxb-"):
             try:
-                resp = await deps.slack.users_list()
-                slack_users = [u for u in resp.get("members", []) if not u.get("deleted") and not u.get("is_bot")]
+                cursor = None
+                members: list[dict] = []
+                for _ in range(10):
+                    kw_u: dict[str, Any] = {"limit": 200}
+                    if cursor:
+                        kw_u["cursor"] = cursor
+                    resp = await deps.slack.users_list(**kw_u)
+                    members.extend(resp.get("members", []))
+                    cursor = (resp.get("response_metadata") or {}).get("next_cursor")
+                    if not cursor:
+                        break
+                slack_users = [u for u in members if not u.get("deleted") and not u.get("is_bot")]
             except Exception as e:
                 errs.append(f"Slack users: {e}")
         else:
@@ -1355,10 +1383,14 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
         check_admin_auth(request, deps.settings.admin_password)
         today = utcnow().date().isoformat()
         try:
-            for rep in deps.ws.roster.reps:
-                if not rep.active:
-                    continue
-                m = (await reporting.rep_eod_metrics(deps, rep.slug, today)).model_dump()
+            active_reps = [r for r in deps.ws.roster.reps if r.active]
+            meetings_cache = None
+            if deps.close_ready and active_reps:
+                win_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+                win_end = win_start + timedelta(days=3)
+                meetings_cache = await deps.close.list_meetings(starts_after=win_start, ends_before=win_end)
+            for rep in active_reps:
+                m = (await reporting.rep_eod_metrics(deps, rep.slug, today, meetings_cache=meetings_cache)).model_dump()
                 await reporting._upsert_report(deps, today, rep.slug, "rep_eod", metrics_json=m)
             inputs = await reporting.ceo_brief_inputs(deps, today, utcnow())
             from set_sails.agents import pm_agent
@@ -1460,7 +1492,9 @@ def build_admin_router(get_deps: Callable[[], Deps], reload_runtime: Callable[[]
                 "recent_activity": [], "call_cards": [card.model_dump()], "next_call_booked": False,
                 "follow_up_bucket": None, "candidate_resources": [r.model_dump() for r in resources],
             })
-            draft = await deps.llm.complete_json(deps.settings.llm_model_closer, system, user)
+            from set_sails.integrations.llm_client import resolve_model
+
+            draft = await deps.llm.complete_json(resolve_model(deps.settings, deps.settings.llm_model_closer), system, user)
         except Exception as e:
             return _page(deps, "approvals", '<div class="card"><a class="btn secondary" href="/admin?tab=approvals">Back</a></div>',
                          err=f"LLM call failed: {type(e).__name__}: {e}")

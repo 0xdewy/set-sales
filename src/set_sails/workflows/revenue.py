@@ -38,6 +38,10 @@ def compute_commission(
     """Pure payout math. Clawbacks reverse the parent's rate on the refunded amount."""
     if event_type == "clawback":
         assert parent is not None, "clawback needs parent_payout_id"
+        if parent.event_type == "clawback":
+            raise ValueError("cannot claw back a clawback payout")
+        if amount_cents > parent.deal_amount_cents:
+            raise ValueError("clawback amount_cents cannot exceed parent deal_amount_cents")
         deal = -abs(amount_cents)
         share = abs(deal) / parent.deal_amount_cents if parent.deal_amount_cents else 0
         return {
@@ -91,10 +95,13 @@ async def record_deal_event(
     parent = None
     if event_type == "clawback":
         parent = await _parent(deps, parent_payout_id)
+        if parent.event_type == "clawback":
+            raise ValueError("cannot claw back a clawback payout")
         rep_slug = parent.rep_slug
         lead_id, opportunity_id = lead_id or parent.lead_id, opportunity_id or parent.opportunity_id
         setter_slug = setter_slug or parent.setter_slug
-    deps.ws.roster.rep(rep_slug or "")
+    else:
+        deps.ws.roster.rep(rep_slug or "")
     if setter_slug and setter_slug == rep_slug:
         setter_slug = None
     if not lead_id:
@@ -127,7 +134,6 @@ async def execute_revenue(deps: Deps, item: ApprovalItem, p: dict) -> dict:
 
     event, lead_id, opp = p["event_type"], p["lead_id"], p.get("opportunity_id")
     wf = deps.ws.workflows
-    rep = deps.ws.roster.rep(item.rep_slug)
     if event in ("deposit", "closed_won"):
         if opp:
             await deps.close.update_opportunity(
@@ -135,6 +141,7 @@ async def execute_revenue(deps: Deps, item: ApprovalItem, p: dict) -> dict:
         if type_id := wf.close_custom_activity_types.get(event):
             await deps.close.create_custom_activity(lead_id, type_id, {})
     if event == "deposit" and wf.deposit.create_next_day_onboarding_task:
+        rep = deps.ws.roster.rep(item.rep_slug)
         tz = ZoneInfo(rep.timezone)
         due = next_business_day(utcnow().astimezone(tz).date())
         await deps.close.create_task(lead_id, rep.close_user_id, wf.deposit.onboarding_task_text,

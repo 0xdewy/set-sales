@@ -24,6 +24,7 @@
 """
 import argparse
 import base64
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import html
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -66,12 +67,18 @@ HARNESS_TARGETS = {
 
 
 def seconds(text):
-    return int(text[:-1]) * UNITS[text[-1]]
+    raw = str(text or "").strip().lower()
+    if len(raw) < 2 or raw[-1] not in UNITS:
+        raise ValueError(f"Invalid delay '{text}'. Use e.g. 30s, 10m, 2h, 1d.")
+    qty = int(raw[:-1])
+    if qty <= 0:
+        raise ValueError(f"Delay must be positive: '{text}'")
+    return qty * UNITS[raw[-1]]
 
 
 def load():
     try:
-        with open(STORE) as f:
+        with open(STORE, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return []
@@ -79,16 +86,36 @@ def load():
 
 def save(items):
     os.makedirs(os.path.dirname(STORE), exist_ok=True)
-    with open(STORE, "w") as f:
+    with open(STORE, "w", encoding="utf-8") as f:
         json.dump(items, f, indent=1)
 
 
+def _expand_path(path):
+    return os.path.expanduser(str(path)) if path else path
+
+
 def _file_uri(path):
-    return pathlib.Path(path).resolve().as_uri()
+    return pathlib.Path(_expand_path(path)).resolve().as_uri()
 
 
-def _powershell_exe():
+def _win_no_window_kwargs():
+    if platform.system() == "Windows":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
+def _powershell_exe(prefer_winps=False):
+    if prefer_winps:
+        return shutil.which("powershell") or shutil.which("pwsh") or "powershell"
     return shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+
+
+def _win_pythonw_exe():
+    if platform.system() == "Windows":
+        cand = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        if os.path.exists(cand):
+            return cand
+    return sys.executable
 
 
 def _ps_encoded(script):
@@ -163,7 +190,10 @@ def close_get(path, params=None, api_key=None):
 
 
 def _parse_iso(value):
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def fetch_upcoming_calls(rep=None, hours=24, api_key=None):
@@ -218,18 +248,29 @@ def fetch_upcoming_calls(rep=None, hours=24, api_key=None):
         upcoming.append(m)
 
     upcoming.sort(key=lambda m: m.get("starts_at", ""))
+    top_upcoming = upcoming[:10]
+    lead_ids = list(dict.fromkeys(m.get("lead_id") for m in top_upcoming if m.get("lead_id")))
+    lead_map = {}
+
+    def _fetch_one(lid):
+        try:
+            lead = close_get(f"/lead/{lid}/", api_key=api_key)
+            return lid, (lead.get("display_name") or lead.get("name") or "", lead.get("status_label") or "")
+        except RuntimeError:
+            return lid, ("", "")
+
+    if len(lead_ids) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(lead_ids))) as pool:
+            for lid, pair in pool.map(_fetch_one, lead_ids):
+                lead_map[lid] = pair
+    elif len(lead_ids) == 1:
+        lid, pair = _fetch_one(lead_ids[0])
+        lead_map[lid] = pair
+
     calls = []
-    for m in upcoming[:10]:
+    for m in top_upcoming:
         lead_id = m.get("lead_id")
-        lead_name = ""
-        lead_status = ""
-        if lead_id and len(calls) < 5:
-            try:
-                lead = close_get(f"/lead/{lead_id}/", api_key=api_key)
-                lead_name = lead.get("display_name") or lead.get("name") or ""
-                lead_status = lead.get("status_label") or ""
-            except RuntimeError:
-                pass
+        lead_name, lead_status = lead_map.get(lead_id, ("", ""))
         calls.append({
             "meeting_id": m.get("id"),
             "lead_id": lead_id,
@@ -296,15 +337,30 @@ def _extract_lead_signals(lead, acts):
         if snippet:
             warnings.append(f"Same-day SMS sent/received: \"{snippet}\"")
 
-    contacts = lead.get("contacts") or []
+    contacts = [c for c in (lead.get("contacts") or []) if isinstance(c, dict)]
     primary = {}
     if contacts:
         c0 = contacts[0]
+        email = ""
+        phone = ""
+        for c in contacts:
+            if not email:
+                for e in c.get("emails") or []:
+                    if isinstance(e, dict) and e.get("email"):
+                        email = str(e["email"]).strip()
+                        break
+            if not phone:
+                for p in c.get("phones") or []:
+                    if isinstance(p, dict) and p.get("phone"):
+                        phone = str(p["phone"]).strip()
+                        break
+            if email and phone:
+                break
         primary = {
             "name": c0.get("name") or "",
             "title": c0.get("title") or "",
-            "email": (c0.get("emails") or [{}])[0].get("email", "") if c0.get("emails") else "",
-            "phone": (c0.get("phones") or [{}])[0].get("phone", "") if c0.get("phones") else "",
+            "email": email,
+            "phone": phone,
         }
     if not primary.get("phone"):
         warnings.append("No phone number on primary contact — ask for a backup number if Zoom fails.")
@@ -405,7 +461,17 @@ def fetch_stale_deals(rep=None, stale_hours=48, max_days=21, api_key=None):
                     rep_user_ids.add(u["id"])
         except RuntimeError:
             pass
-    opps = close_get("/opportunity/", params={"status_type": "active", "_limit": 50}, api_key=api_key).get("data", [])
+    opps = []
+    skip = 0
+    base_params = {"status_type": "active", "_limit": 100}
+    if len(rep_user_ids) == 1:
+        base_params["user_id"] = next(iter(rep_user_ids))
+    for _ in range(3):
+        page = close_get("/opportunity/", params={**base_params, "_skip": skip}, api_key=api_key)
+        opps.extend(page.get("data", []))
+        if not page.get("has_more"):
+            break
+        skip += 100
     stale = []
     for o in opps:
         if rep_user_ids and o.get("user_id") not in rep_user_ids:
@@ -565,8 +631,11 @@ def serve_connect_form(rep="", timeout_sec=300, verify=True, open_browser=True):
             if self.path != "/connect":
                 self.send_error(404)
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(min(length, 16384)).decode("utf-8", errors="replace")
+            try:
+                length = max(0, min(int(self.headers.get("Content-Length", "0")), 16384))
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
             fields = urllib.parse.parse_qs(raw)
             if (fields.get("token") or [""])[0] != token:
                 self._send_html(_connect_page_html(token, rep=rep, error="Invalid session token."), status=403)
@@ -682,7 +751,8 @@ def get_status():
         candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
         for p in candidates[:10]:
             try:
-                head = open(p, encoding="utf-8", errors="ignore").read(200)
+                with open(p, encoding="utf-8", errors="ignore") as f:
+                    head = f.read(200)
             except OSError:
                 head = ""
             if "closer-cockpit-v2" in head:
@@ -715,17 +785,18 @@ def notify(msg):
     elif system == "Linux":
         cmd = ["notify-send", "-u", "critical", "Closer", msg]
     elif system == "Windows":
-        xml_msg = html.escape(str(msg), quote=False)
+        xml_msg = html.escape(str(msg), quote=False).replace("'", "''")
+        aumid = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
         ps = (
             "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
             "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;"
             f"$t = '<toast><visual><binding template=\"ToastText02\"><text id=\"1\">Closer</text><text id=\"2\">{xml_msg}</text></binding></visual></toast>';"
             "$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($t);"
             "$n = [Windows.UI.Notifications.ToastNotification]::new($x);"
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Closer').Show($n)"
+            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier({_ps_quote(aumid)}).Show($n)"
         )
         cmd = [
-            _powershell_exe(),
+            _powershell_exe(prefer_winps=True),
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
@@ -737,7 +808,14 @@ def notify(msg):
         cmd = None
     try:
         if cmd:
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            subprocess.run(
+                cmd,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                **_win_no_window_kwargs(),
+            )
             return
     except (OSError, subprocess.SubprocessError):
         pass
@@ -764,6 +842,7 @@ def _cleanup_native(item_id):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
+                **_win_no_window_kwargs(),
             )
         elif system == "Linux" and shutil.which("systemctl"):
             subprocess.run(
@@ -823,6 +902,13 @@ def _schedule_native(item, delay_sec):
             plist_dir = os.path.expanduser("~/Library/LaunchAgents")
             os.makedirs(plist_dir, exist_ok=True)
             plist_path = os.path.join(plist_dir, f"{label}.plist")
+            env_xml = ""
+            if os.environ.get("CLOSER_HOME"):
+                env_xml = (
+                    "<key>EnvironmentVariables</key><dict>"
+                    f"<key>CLOSER_HOME</key><string>{html.escape(os.environ['CLOSER_HOME'])}</string>"
+                    "</dict>"
+                )
             plist = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
@@ -832,6 +918,7 @@ def _schedule_native(item, delay_sec):
                 "<key>ProgramArguments</key><array>"
                 f"<string>{html.escape(sys.executable)}</string><string>{html.escape(script_path)}</string>"
                 f"<string>fire</string><string>{html.escape(item['id'])}</string></array>"
+                f"{env_xml}"
                 "<key>StartCalendarInterval</key><dict>"
                 f"<key>Month</key><integer>{due_lt.tm_mon}</integer>"
                 f"<key>Day</key><integer>{due_lt.tm_mday}</integer>"
@@ -849,8 +936,9 @@ def _schedule_native(item, delay_sec):
         try:
             task_name = f"Closer-{item['id']}"
             arg_str = f'"{script_path}" fire {item["id"]}'
+            py_exe = _win_pythonw_exe()
             ps = (
-                f"$a = New-ScheduledTaskAction -Execute {_ps_quote(sys.executable)} -Argument {_ps_quote(arg_str)};"
+                f"$a = New-ScheduledTaskAction -Execute {_ps_quote(py_exe)} -Argument {_ps_quote(arg_str)};"
                 f"$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds({max(1, int(delay_sec))});"
                 "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable;"
                 f"Register-ScheduledTask -TaskName {_ps_quote(task_name)} -Action $a -Trigger $t -Settings $s -Force > $null"
@@ -869,6 +957,7 @@ def _schedule_native(item, delay_sec):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
+                **_win_no_window_kwargs(),
             )
             return "taskscheduler"
         except (OSError, subprocess.SubprocessError):
@@ -879,8 +968,8 @@ def _schedule_native(item, delay_sec):
 def remind(delay, msg, open_path=None):
     delay_sec = seconds(delay)
     due = time.time() + delay_sec
-    resolved_open = os.path.abspath(open_path) if open_path else None
-    item = {"id": f"{int(due)}-{os.getpid()}", "due": due, "msg": msg, "open": resolved_open}
+    resolved_open = os.path.abspath(_expand_path(open_path)) if open_path else None
+    item = {"id": f"{int(due)}-{os.getpid()}-{secrets.token_hex(2)}", "due": due, "msg": msg, "open": resolved_open}
     save(load() + [item])
     backend = _schedule_native(item, delay_sec)
     if not backend:
@@ -926,6 +1015,8 @@ def _remove_path(path):
 
 
 def _link_dir(src, dst):
+    src = os.path.normpath(src)
+    dst = os.path.normpath(dst)
     if platform.system() == "Windows":
         try:
             os.symlink(src, dst, target_is_directory=True)
@@ -939,6 +1030,7 @@ def _link_dir(src, dst):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
+                **_win_no_window_kwargs(),
             )
             return "junction"
         except (OSError, subprocess.SubprocessError):
@@ -1002,6 +1094,28 @@ def remind_before_call(starts_at_iso, label, open_path=None, minutes_before=10):
     return {"scheduled": True, "delay_sec": delay_sec, "minutes_before": minutes_before, "starts_at": starts_at_iso}
 
 
+def _safe_url(url, allow_file=False):
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    scheme = urllib.parse.urlparse(raw).scheme.lower()
+    allowed = ("http", "https", "mailto", "file") if allow_file else ("http", "https", "mailto")
+    return raw if scheme in allowed else ""
+
+
+_COPY_HELPER_JS = (
+    "function _doCopy(text, btn, okLabel){"
+    "const done=()=>{const o=btn.textContent;btn.textContent=okLabel||'Copied!';setTimeout(()=>btn.textContent=o,1300);};"
+    "if(navigator.clipboard&&navigator.clipboard.writeText){"
+    "navigator.clipboard.writeText(text).then(done).catch(()=>_fallbackCopy(text,done));"
+    "}else{_fallbackCopy(text,done);}}"
+    "function _fallbackCopy(text,cb){"
+    "const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';"
+    "document.body.appendChild(ta);ta.focus();ta.select();try{document.execCommand('copy');cb();}catch(e){}"
+    "document.body.removeChild(ta);}"
+)
+
+
 def _linkify(text):
     """HTML-escape text and turn http(s):// and mailto: URLs into clickable links."""
     raw = str(text)
@@ -1051,20 +1165,20 @@ def brief_html(b):
     verdict_note = str(b.get("verdict_note") or "")
     focus_rule = str(b.get("focus_rule") or "")
     opener = str(b.get("opener") or "")
-    close_url = str(b.get("close_url") or "")
-    linkedin_url = str(b.get("linkedin_url") or "")
+    close_url = _safe_url(b.get("close_url"))
+    linkedin_url = _safe_url(b.get("linkedin_url"))
     phone = str(b.get("phone") or "")
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "brief"
 
     # Collect meeting links
     meeting_links = []
-    if b.get("meeting_url"):
-        meeting_links.append({"label": "Join Call", "url": str(b["meeting_url"])})
+    if _safe_url(b.get("meeting_url")):
+        meeting_links.append({"label": "Join Call", "url": _safe_url(b["meeting_url"])})
     for ml in b.get("meeting_links") or []:
-        if isinstance(ml, dict) and ml.get("url"):
-            meeting_links.append({"label": str(ml.get("label") or ml.get("source") or "Join Call"), "url": str(ml["url"])})
-        elif isinstance(ml, str) and ml.startswith("http"):
-            meeting_links.append({"label": "Join Call", "url": ml})
+        if isinstance(ml, dict) and _safe_url(ml.get("url")):
+            meeting_links.append({"label": str(ml.get("label") or ml.get("source") or "Join Call"), "url": _safe_url(ml["url"])})
+        elif isinstance(ml, str) and _safe_url(ml):
+            meeting_links.append({"label": "Join Call", "url": _safe_url(ml)})
 
     # Collect alerts/warnings (also auto-promote WATCH: items from legacy briefs)
     alerts = [str(a) for a in (b.get("alerts") or b.get("warnings") or []) if a]
@@ -1269,7 +1383,7 @@ def brief_html(b):
         for r in resources:
             if isinstance(r, dict):
                 rtitle = str(r.get("title") or r.get("url") or "Resource")
-                rurl = str(r.get("url") or "")
+                rurl = _safe_url(r.get("url"))
                 rwhy = str(r.get("why") or "")
                 link_part = (
                     f'<a class="ext" href="{html.escape(rurl, quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(rtitle)}</a>'
@@ -1327,14 +1441,11 @@ def brief_html(b):
     js = f"""
 const STORE_KEY = "closer_cockpit_{slug}";
 let selectedOutcome = "";
+{_COPY_HELPER_JS}
 function copyText(btn) {{
   const text = btn.getAttribute("data-copy") || "";
   if (!text) return;
-  navigator.clipboard.writeText(text).then(() => {{
-    const orig = btn.textContent;
-    btn.textContent = "Copied!";
-    setTimeout(() => btn.textContent = orig, 1300);
-  }});
+  _doCopy(text, btn, "Copied!");
 }}
 function showObj(idx, btn) {{
   document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
@@ -1398,11 +1509,7 @@ function copySummary(btn) {{
     const n = row.querySelector("input[data-note]")?.value.trim() || "";
     if (cb?.checked || n) lines.push(`- [${{cb?.checked ? "x" : " "}}] ${{q}}${{n ? " -> " + n : ""}}`);
   }});
-  navigator.clipboard.writeText(lines.join("\\n")).then(() => {{
-    const orig = btn.textContent;
-    btn.textContent = "Summary Copied!";
-    setTimeout(() => btn.textContent = orig, 1500);
-  }});
+  _doCopy(lines.join("\\n"), btn, "Summary Copied!");
 }}
 function tickCountdown() {{
   const el = document.getElementById("countdown");
@@ -1521,15 +1628,17 @@ def battleplan_html(plan):
     for c in calls:
         fit = str(c.get("verdict") or "VERIFY FIT")
         ev = int(c.get("ev") or 0)
-        brief_path = c.get("brief_html") or ""
-        brief_href = _file_uri(brief_path) if brief_path and not str(brief_path).startswith(("http://", "https://", "file://")) else str(brief_path)
+        brief_path = str(c.get("brief_html") or "")
+        brief_href = _safe_url(_file_uri(brief_path) if brief_path and "://" not in brief_path else brief_path, allow_file=True)
         btns = []
         if brief_href:
             btns.append(f'<a class="btn btn-primary" href="{html.escape(brief_href, quote=True)}">Open Cockpit</a>')
-        if c.get("meeting_url"):
-            btns.append(f'<a class="btn" href="{html.escape(str(c["meeting_url"]), quote=True)}" target="_blank" rel="noopener noreferrer">Join</a>')
-        if c.get("close_url"):
-            btns.append(f'<a class="btn" href="{html.escape(str(c["close_url"]), quote=True)}" target="_blank" rel="noopener noreferrer">Close</a>')
+        m_url = _safe_url(c.get("meeting_url"))
+        if m_url:
+            btns.append(f'<a class="btn" href="{html.escape(m_url, quote=True)}" target="_blank" rel="noopener noreferrer">Join</a>')
+        c_url = _safe_url(c.get("close_url"))
+        if c_url:
+            btns.append(f'<a class="btn" href="{html.escape(c_url, quote=True)}" target="_blank" rel="noopener noreferrer">Close</a>')
         call_rows.append(
             f'<div class="row"><div class="row-main">'
             f'<div class="row-top"><span class="time">{html.escape(str(c.get("time") or ""))}</span>'
@@ -1547,8 +1656,9 @@ def battleplan_html(plan):
         s_btns = []
         if bump:
             s_btns.append(f'<button type="button" class="mini-btn" data-copy="{html.escape(bump, quote=True)}" onclick="copyText(this)">Copy Bump</button>')
-        if s.get("close_url"):
-            s_btns.append(f'<a class="mini-btn" href="{html.escape(str(s["close_url"]), quote=True)}" target="_blank" rel="noopener noreferrer">Open Close</a>')
+        s_close_url = _safe_url(s.get("close_url"))
+        if s_close_url:
+            s_btns.append(f'<a class="mini-btn" href="{html.escape(s_close_url, quote=True)}" target="_blank" rel="noopener noreferrer">Open Close</a>')
         stale_cards.append(
             f'<div class="stale-card"><div class="stale-top"><strong>{html.escape(str(s.get("lead_name") or ""))}</strong>'
             f'<span class="muted">{html.escape(str(s.get("hours_stale") or ""))}h silent · {html.escape(str(s.get("value") or ""))}</span></div>'
@@ -1581,7 +1691,7 @@ def battleplan_html(plan):
         ".stale-top{display:flex;justify-content:space-between;gap:.5rem;margin-bottom:.3rem}.bump{color:#cbd5e1;font-size:.9rem;margin-bottom:.45rem}"
         ".muted{color:var(--muted)}"
     )
-    js = "function copyText(b){navigator.clipboard.writeText(b.dataset.copy||'').then(()=>{const o=b.textContent;b.textContent='Copied!';setTimeout(()=>b.textContent=o,1200)})}"
+    js = _COPY_HELPER_JS + "function copyText(b){const t=b.dataset.copy||'';if(t)_doCopy(t,b,'Copied!');}"
     return (
         f"<!doctype html><meta charset=utf-8><title>Battleplan — {html.escape(rep)}</title><style>{css}</style>"
         f"<h1>Morning Battleplan — {html.escape(rep)}</h1><div class=muted>{html.escape(date_label)}</div>"
@@ -1598,16 +1708,36 @@ def battleplan_html(plan):
 
 def build_postcall_package(transcript_path, lead_name, tier="", outcome="follow_up", proof_url="", next_step="15-minute follow-up call"):
     """Extract verbatim buyer quotes and generate ready-to-approve recap email, SMS, and Close note."""
-    raw = open(transcript_path, encoding="utf-8").read()
+    with open(transcript_path, encoding="utf-8") as f:
+        raw = f.read()
     lines = []
     if transcript_path.endswith(".json"):
         data = json.loads(raw)
-        turns = data.get("transcript") or data.get("turns") or []
-        for t in turns:
-            speaker = str(t.get("speaker") or t.get("role") or "").lower()
-            text = str(t.get("text") or t.get("content") or "").strip()
-            if text:
-                lines.append((speaker, text))
+        if isinstance(data, list):
+            turns = data
+        elif isinstance(data, dict):
+            turns = data.get("transcript") or data.get("turns") or data.get("utterances") or data.get("messages") or []
+        else:
+            turns = []
+        if isinstance(turns, str):
+            for ln in turns.splitlines():
+                ln = ln.strip()
+                if ":" in ln:
+                    sp, txt = ln.split(":", 1)
+                    lines.append((sp.strip().lower(), txt.strip()))
+                elif ln:
+                    lines.append(("unknown", ln))
+        elif isinstance(turns, list):
+            for t in turns:
+                if not isinstance(t, dict):
+                    continue
+                spk_raw = t.get("speaker") or t.get("role") or t.get("name") or ""
+                if isinstance(spk_raw, dict):
+                    spk_raw = spk_raw.get("display_name") or spk_raw.get("name") or ""
+                speaker = str(spk_raw).strip().lower()
+                text = str(t.get("text") or t.get("content") or "").strip()
+                if text:
+                    lines.append((speaker, text))
     else:
         for ln in raw.splitlines():
             ln = ln.strip()
@@ -1646,16 +1776,17 @@ def build_postcall_package(transcript_path, lead_name, tier="", outcome="follow_
     tier_line = f"Based on your gap, the right fit is {tier}." if tier else "Based on our chat, we mapped the exact track that fits your goals."
     proof_line = f"\nHere is the proof story we discussed: {proof_url}" if proof_url else ""
 
+    first_name = (str(lead_name or "").strip().split() or ["there"])[0]
     recap_email = (
         f"Subject: Next steps — {lead_name}\n\n"
-        f"Hi {lead_name.split()[0]},\n\n"
+        f"Hi {first_name},\n\n"
         f"Good speaking today. {quote_line}\n\n"
         f"{tier_line}{proof_line}\n\n"
         f"Next step: {next_step}. Reply here if you want to adjust the time.\n\n"
         f"Best,"
     )
     recap_sms = (
-        f"Hey {lead_name.split()[0]}, just sent the short recap email"
+        f"Hey {first_name}, just sent the short recap email"
         f"{' + link' if proof_url else ''}. Let me know if {next_step} still works."
     )
     close_note = (
@@ -1698,7 +1829,7 @@ def postcall_html(pkg):
         ".flag{background:#2d2009;border-left:4px solid var(--amber);padding:.65rem .85rem;border-radius:8px;color:#fde68a;margin-bottom:1rem}"
         "a.ext{color:var(--accent)}ul{margin:.4rem 0 0;padding-left:1.2rem}"
     )
-    js = "function copyText(b){navigator.clipboard.writeText(b.dataset.copy||'').then(()=>{const o=b.textContent;b.textContent='Copied!';setTimeout(()=>b.textContent=o,1200)})}"
+    js = _COPY_HELPER_JS + "function copyText(b){const t=b.dataset.copy||'';if(t)_doCopy(t,b,'Copied!');}"
     return (
         f"<!doctype html><meta charset=utf-8><title>Post-Call — {lead}</title><style>{css}</style>"
         f"<h1>Post-Call Package — {lead}</h1>"
@@ -1718,12 +1849,23 @@ def _add_llm_flags(p):
 
 
 def _write_text(path, content):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    expanded = _expand_path(path)
+    os.makedirs(os.path.dirname(os.path.abspath(expanded)), exist_ok=True)
+    with open(expanded, "w", encoding="utf-8") as f:
         f.write(content)
 
 
+def _configure_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv):
+    _configure_stdio()
     parser = argparse.ArgumentParser(prog="closer", add_help=True)
     sub = parser.add_subparsers(dest="cmd")
 
@@ -1797,6 +1939,8 @@ def main(argv):
     p_view.add_argument("path")
     p_brief = sub.add_parser("brief")
     p_brief.add_argument("path")
+    p_brief.add_argument("--html", dest="html_out")
+    p_brief.add_argument("--open", action="store_true")
 
     p_bp = sub.add_parser("battleplan")
     p_bp.add_argument("path", help="Path to battleplan JSON")
@@ -1944,7 +2088,8 @@ def main(argv):
     elif args.cmd == "view":
         webbrowser.open(_file_uri(args.path))
     elif args.cmd == "brief":
-        data = json.load(open(args.path, encoding="utf-8"))
+        with open(_expand_path(args.path), encoding="utf-8") as f:
+            data = json.load(f)
         missing = [k for k in ("verdict", "xray", "questions", "branches", "offer", "roi", "objections") if not data.get(k)]
         if missing:
             print(
@@ -1952,9 +2097,16 @@ def main(argv):
                 "See guides/workflows/prep.md or use lead['cockpit_template'] for the full 2-column cockpit.",
                 file=sys.stderr,
             )
-        print(brief_html(data))
+        doc = brief_html(data)
+        if args.html_out:
+            _write_text(args.html_out, doc)
+            if args.open:
+                webbrowser.open(_file_uri(args.html_out))
+        else:
+            print(doc)
     elif args.cmd == "battleplan":
-        doc = battleplan_html(json.load(open(args.path, encoding="utf-8")))
+        with open(_expand_path(args.path), encoding="utf-8") as f:
+            doc = battleplan_html(json.load(f))
         if args.html_out:
             _write_text(args.html_out, doc)
             if args.open:
@@ -1963,7 +2115,7 @@ def main(argv):
             print(doc)
     elif args.cmd == "postcall":
         pkg = build_postcall_package(
-            args.transcript,
+            _expand_path(args.transcript),
             lead_name=args.lead,
             tier=args.tier,
             outcome=args.outcome,
@@ -1990,15 +2142,31 @@ def main(argv):
         import engine
 
         llm = engine.make_llm(url=args.url, model=args.model, api_key=args.api_key)
-        pb = open(args.playbook, encoding="utf-8").read() if args.playbook and os.path.exists(args.playbook) else None
-        report = engine.teardown_batch(args.target, llm_fn=llm, playbook_text=pb)
+        pb = None
+        pb_path = _expand_path(args.playbook) if args.playbook else None
+        if pb_path and os.path.exists(pb_path):
+            with open(pb_path, encoding="utf-8") as f:
+                pb = f.read()
+        report = engine.teardown_batch(_expand_path(args.target), llm_fn=llm, playbook_text=pb)
         if args.save_brain:
             for c in report.get("calls", []):
+                missed_objs = [
+                    str(o.get("type") or o.get("quote") or "")
+                    for o in (c.get("objections_detected") or [])
+                    if isinstance(o, dict) and not o.get("handled", True)
+                ]
+                drills = [str(d) for d in (c.get("coaching_drills") or []) if d]
+                pos_tps = [
+                    str(tp.get("quote") or tp.get("why") or "")
+                    for tp in (c.get("turning_points") or [])
+                    if isinstance(tp, dict) and str(tp.get("impact", "")).lower() == "positive"
+                ]
                 log_call_outcome(
-                    lead=c.get("call_id", "call"),
+                    lead=c.get("prospect") or c.get("call_id", "call"),
                     outcome=c.get("outcome", "follow_up") if c.get("outcome") in ("won", "lost", "disqualified", "no_show", "follow_up") else "follow_up",
-                    blocker="; ".join(c.get("missed_opportunities", [])[:2]),
-                    winning_line="; ".join(c.get("strengths", [])[:1]),
+                    blocker="; ".join((missed_objs or drills)[:2]),
+                    winning_line="; ".join(pos_tps[:1]),
+                    missed_question=drills[0] if drills else "",
                     notes=c.get("deal_diagnosis", ""),
                 )
         if args.json_out:
@@ -2014,14 +2182,20 @@ def main(argv):
         import engine
 
         llm = engine.make_llm(url=args.url, model=args.model, api_key=args.api_key)
-        personas = engine.extract_personas(args.target, llm_fn=llm, out_path=args.out)
-        print(f"extracted {len(personas)} personas -> {args.out}")
+        out_path = _expand_path(args.out)
+        personas = engine.extract_personas(_expand_path(args.target), llm_fn=llm, out_path=out_path)
+        print(f"extracted {len(personas)} personas -> {out_path}")
     elif args.cmd == "arena":
         import engine
 
         llm = engine.make_llm(url=args.url, model=args.model, api_key=args.api_key)
-        personas = json.load(open(args.personas, encoding="utf-8"))
-        playbooks = [(os.path.basename(p), open(p, encoding="utf-8").read()) for p in args.playbooks]
+        with open(_expand_path(args.personas), encoding="utf-8") as f:
+            personas = json.load(f)
+        playbooks = []
+        for p in args.playbooks:
+            ep = _expand_path(p)
+            with open(ep, encoding="utf-8") as f:
+                playbooks.append((os.path.basename(ep), f.read()))
         results = engine.run_arena(playbooks, personas, max_turns=args.turns, seller_llm=llm, buyer_llm=llm, judge_llm=llm)
         if args.json_out:
             _write_text(args.json_out, json.dumps(results, indent=2))
@@ -2038,9 +2212,14 @@ def main(argv):
         import engine
 
         llm = engine.make_llm(url=args.url, model=args.model, api_key=args.api_key)
-        personas = json.load(open(args.personas, encoding="utf-8"))
+        with open(_expand_path(args.personas), encoding="utf-8") as f:
+            personas = json.load(f)
         chosen = next((p for p in personas if p["id"] == args.persona_id), personas[0]) if args.persona_id else personas[0]
-        pb = open(args.playbook, encoding="utf-8").read() if os.path.exists(args.playbook) else ""
+        pb = ""
+        pb_path = _expand_path(args.playbook) if args.playbook else ""
+        if pb_path and os.path.exists(pb_path):
+            with open(pb_path, encoding="utf-8") as f:
+                pb = f.read()
         engine.run_roleplay(chosen, playbook_text=pb, max_turns=args.turns, buyer_llm=llm, judge_llm=llm)
 
 

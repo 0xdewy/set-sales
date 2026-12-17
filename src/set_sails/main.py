@@ -98,6 +98,7 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         d = deps or await build_deps()
         state["deps"] = d
+        await queue.recover_stale_approvals(d)
         _refresh_slack(d)
         mcp = build_mcp(d)
         app.mount("/mcp", mcp.streamable_http_app(streamable_http_path="/"))
@@ -113,11 +114,26 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
             yield
         for t in tasks:
             t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if deps is None:
+            for client in (getattr(d.close, "http", None), getattr(d.fathom, "http", None)):
+                if client is not None and hasattr(client, "aclose"):
+                    await client.aclose()
+            if hasattr(d.engine, "dispose"):
+                await d.engine.dispose()
 
     app = FastAPI(title="Set Sails", lifespan=lifespan)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
+        if request.url.path.startswith("/mcp") and "deps" in state:
+            try:
+                check_admin_auth(request, state["deps"].settings.admin_password, allow_empty=False)
+            except HTTPException as exc:
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
         resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault(
@@ -142,7 +158,8 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
         raw = await request.body()
         if not verify_close_webhook(d.settings.close_webhook_secret,
                                     request.headers.get("close-sig-timestamp", ""), raw,
-                                    request.headers.get("close-sig-hash", "")):
+                                    request.headers.get("close-sig-hash", ""),
+                                    tolerance_seconds=300):
             raise HTTPException(401, "bad signature")
         hook = CloseWebhook.model_validate_json(raw)
         if not await _first_delivery(d, "close", hook.event.id):
@@ -179,11 +196,11 @@ def create_app(deps: Deps | None = None, run_scheduler: bool = True) -> FastAPI:
         return await state["slack"].handle(request)
 
     @app.get("/approvals")
-    async def list_approvals(request: Request, status: str = "pending") -> list[ApprovalOut]:
+    async def list_approvals(request: Request, status: str = "pending", limit: int = 100) -> list[ApprovalOut]:
         check_admin_auth(request, state["deps"].settings.admin_password, allow_empty=True)
         async with state["deps"].sessions() as s:
             items = (await s.scalars(select(ApprovalItem).where(ApprovalItem.status == status)
-                                     .order_by(ApprovalItem.created_at))).all()
+                                     .order_by(ApprovalItem.created_at).limit(max(1, min(limit, 500))))).all()
         return [ApprovalOut.model_validate(i) for i in items]
 
     @app.post("/approvals/{item_id}/decide")

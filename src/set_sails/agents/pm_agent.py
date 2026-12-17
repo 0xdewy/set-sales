@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from set_sails.deps import Deps
+from set_sails.integrations.llm_client import resolve_model
 
 BRIEF_SYSTEM = """You are the sales PM writing the CEO's daily brief for Slack.
 Use only the data given. Be concise. Use these sections in order:
@@ -22,7 +23,8 @@ workspace/skills/. Return JSON only: {"report_markdown": str}"""
 
 
 async def _pm(deps: Deps, system: str, data: dict, key: str) -> str:
-    out = await deps.llm.complete_json(deps.settings.llm_model_pm, system,
+    model = resolve_model(deps.settings, deps.settings.llm_model_pm)
+    out = await deps.llm.complete_json(model, system,
                                        json.dumps(data, default=str))
     return out[key]
 

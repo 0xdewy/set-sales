@@ -104,9 +104,12 @@ async def _finish(deps: Deps, item_id: str, **values) -> ApprovalItem:
         await s.commit()
         item = await s.get(ApprovalItem, item_id)
     if item.slack_channel and item.slack_ts and deps.slack_ready:
-        await deps.slack.chat_update(
-            channel=item.slack_channel, ts=item.slack_ts, text=item.summary,
-            blocks=slack_app.decided_blocks(item))
+        try:
+            await deps.slack.chat_update(
+                channel=item.slack_channel, ts=item.slack_ts, text=item.summary,
+                blocks=slack_app.decided_blocks(item))
+        except Exception:
+            log.exception("slack chat_update failed after finishing approval %s", item_id)
     return item
 
 
@@ -197,6 +200,21 @@ async def decide(
     return await approve_item(deps, item_id, actor, edits or None)
 
 
+async def recover_stale_approvals(deps: Deps) -> int:
+    """Mark approvals left in `executing` after a crash/restart as failed for manual review."""
+    async with deps.sessions() as s:
+        res = await s.execute(
+            update(ApprovalItem)
+            .where(ApprovalItem.status == "executing")
+            .values(
+                status="failed",
+                error_message="Interrupted by server restart — verify in Close before retrying",
+            )
+        )
+        await s.commit()
+        return res.rowcount
+
+
 async def release_snoozed(deps: Deps, now: datetime | None = None) -> None:
     """Return snoozed items to pending once their snooze ends, and restore their buttons."""
     now = now or utcnow()
@@ -208,8 +226,11 @@ async def release_snoozed(deps: Deps, now: datetime | None = None) -> None:
         await s.commit()
     for item in items:
         if item.slack_channel and item.slack_ts and deps.slack_ready:
-            await deps.slack.chat_update(channel=item.slack_channel, ts=item.slack_ts,
-                                         text=item.summary, blocks=slack_app.approval_blocks(item))
+            try:
+                await deps.slack.chat_update(channel=item.slack_channel, ts=item.slack_ts,
+                                             text=item.summary, blocks=slack_app.approval_blocks(item))
+            except Exception:
+                log.exception("slack chat_update failed releasing snoozed approval %s", item.id)
 
 
 async def record_feedback(

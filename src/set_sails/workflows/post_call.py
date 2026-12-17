@@ -72,11 +72,15 @@ async def run_post_call_check(deps: Deps, job: ScheduledJob) -> None:
         # Native Fathom->Close sync beat our webhook: pull this call's recording ourselves.
         for raw in await deps.fathom.list_meetings(window_start, [rep.email]):
             m = FathomMeeting.model_validate(raw)
+            invitee_emails = {i.email.lower() for i in m.calendar_invitees if i.email}
+            attendee_emails = {str(e).lower() for e in p.get("attendee_emails") or [] if e}
             if (m.recording_start_time and parse_dt(m.recording_start_time) >= window_start
-                    and {i.email for i in m.calendar_invitees} & set(p["attendee_emails"])
+                    and invitee_emails & attendee_emails
                     and await handle_fathom_recording(deps, m)):
                 return
         # No recording for this call after all: fall through and prompt the rep.
+    if await _has_card(deps, p["meeting_id"], p["lead_id"], ends):
+        return
     if not (deps.slack_ready and rep.slack_user_id):
         return
     resp = await deps.slack.chat_postMessage(
@@ -99,6 +103,7 @@ async def _find_lead(deps: Deps, m: FathomMeeting) -> str | None:
 
 async def _set_prompt(deps: Deps, meeting_id: str, text: str, **flags) -> bool:
     """Replace an open missed-call prompt with `text` and record `flags` on the job."""
+    slack_target: tuple[str, str] | None = None
     async with deps.sessions() as s:
         job = await s.scalar(select(ScheduledJob).where(
             ScheduledJob.dedupe_key == f"post_call:{meeting_id}"))
@@ -107,13 +112,18 @@ async def _set_prompt(deps: Deps, meeting_id: str, text: str, **flags) -> bool:
         p = job.payload_json
         open_prompt = p.get("slack_ts") and not (
             p.get("answered") or p.get("expired") or p.get("cancelled_by_fathom"))
-        if open_prompt:
-            await deps.slack.chat_update(channel=p["slack_channel"], ts=p["slack_ts"], text=text,
-                                         blocks=slack_app.call_outcome_done_blocks(text))
+        if open_prompt and p.get("slack_channel"):
+            slack_target = (p["slack_channel"], p["slack_ts"])
         job.payload_json = {**p, **flags}
         job.status = "completed"
         await s.commit()
-        return bool(open_prompt)
+    if slack_target and deps.slack_ready:
+        try:
+            await deps.slack.chat_update(channel=slack_target[0], ts=slack_target[1], text=text,
+                                         blocks=slack_app.call_outcome_done_blocks(text))
+        except Exception:
+            log.exception("slack chat_update failed for meeting %s", meeting_id)
+    return bool(slack_target)
 
 
 async def handle_fathom_recording(
@@ -136,7 +146,7 @@ async def handle_fathom_recording(
                                               lead_id=lead_id)
     past = [x for x in meetings if parse_dt(x["starts_at"]) <= now]
     match = min(past, key=lambda x: abs(parse_dt(x["starts_at"]) - started), default=None)
-    future = sorted((x for x in meetings if parse_dt(x["starts_at"]) > now),
+    future = sorted((x for x in meetings if parse_dt(x["starts_at"]) > now and x.get("status") not in CANCELED),
                     key=lambda x: x["starts_at"])
 
     row = CallCard(lead_id=lead_id, meeting_id=match["id"] if match else None,

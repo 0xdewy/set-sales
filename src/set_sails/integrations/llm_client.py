@@ -47,7 +47,7 @@ class AnthropicLLMClient:
 
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
-DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-chat"
 
 
 def make_llm_client(settings: Settings) -> LLMClient:

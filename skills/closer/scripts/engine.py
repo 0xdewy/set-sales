@@ -2,6 +2,7 @@
 """Closer Core Engine — Call Teardown, Persona Mining, Text-to-Text Arena, Roleplay.
 Python 3.9+ standard library only. Works with any OpenAI-compatible API or local Ollama.
 """
+import concurrent.futures
 import html
 import json
 import os
@@ -123,7 +124,8 @@ def _llm_json(llm_fn, messages, temperature=0.2, max_tokens=1100):
 def load_transcript(path):
     """Load a call transcript from JSON (custom or Fathom-like) or plain text/markdown."""
     call_id = os.path.splitext(os.path.basename(path))[0]
-    raw = open(path, encoding="utf-8").read().strip()
+    with open(path, encoding="utf-8") as f:
+        raw = f.read().strip()
     meta = {"call_id": call_id, "rep": "Unknown", "prospect": "Unknown", "outcome": "unknown", "price": 0, "tier": ""}
     if path.endswith(".json"):
         data = json.loads(raw)
@@ -196,12 +198,38 @@ Return ONLY valid JSON matching this exact schema:
 All rubric scores are integers 0-10. overall_score is 0-100. regret_risk is 0.0-1.0."""
 
 
+def _safe_float(val, default):
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    cleaned = re.sub(r"[^0-9.\-]", "", str(val))
+    try:
+        return float(cleaned) if cleaned else default
+    except ValueError:
+        return default
+
+
+def _parse_int_money(val):
+    if val is None:
+        return 0
+    if isinstance(val, (int, float)):
+        return int(round(val))
+    cleaned = re.sub(r"[^0-9.]", "", str(val))
+    try:
+        return int(round(float(cleaned))) if cleaned else 0
+    except ValueError:
+        return 0
+
+
 def _normalize_teardown(res, meta):
     raw_scores = res.get("scores") or {}
-    scores = {k: max(0, min(10, int(round(float(raw_scores.get(k, 5)))))) for k in RUBRIC_KEYS}
+    scores = {k: max(0, min(10, int(round(_safe_float(raw_scores.get(k), 5.0))))) for k in RUBRIC_KEYS}
     overall = res.get("overall_score")
-    if overall is None:
+    if overall is None or _safe_float(overall, -1.0) < 0:
         overall = round(sum(scores.values()) / (len(RUBRIC_KEYS) * 10) * 100)
+    else:
+        overall = _safe_float(overall, 0.0)
     return {
         "call_id": meta["call_id"],
         "rep": meta["rep"],
@@ -210,7 +238,7 @@ def _normalize_teardown(res, meta):
         "price": meta["price"],
         "scores": scores,
         "overall_score": max(0, min(100, int(round(float(overall))))),
-        "regret_risk": max(0.0, min(1.0, round(float(res.get("regret_risk", 0.2)), 2))),
+        "regret_risk": max(0.0, min(1.0, round(_safe_float(res.get("regret_risk"), 0.2), 2))),
         "deal_diagnosis": str(res.get("deal_diagnosis", "")).strip(),
         "turning_points": list(res.get("turning_points") or [])[:5],
         "objections_detected": list(res.get("objections_detected") or [])[:6],
@@ -234,11 +262,16 @@ def teardown_call(transcript_meta, llm_fn=None, playbook_text=None):
     return _normalize_teardown(res, transcript_meta)
 
 
-def teardown_batch(target_path, llm_fn=None, playbook_text=None):
+def teardown_batch(target_path, llm_fn=None, playbook_text=None, max_workers=None):
     paths = collect_transcript_paths(target_path)
     if not paths:
         raise ValueError(f"No transcript files (.json/.txt/.md) found at {target_path}")
-    calls = [teardown_call(load_transcript(p), llm_fn=llm_fn, playbook_text=playbook_text) for p in paths]
+    workers = max_workers if max_workers is not None else (4 if llm_fn is None and len(paths) > 1 else 1)
+    if workers > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(paths))) as pool:
+            calls = list(pool.map(lambda p: teardown_call(load_transcript(p), llm_fn=llm_fn, playbook_text=playbook_text), paths))
+    else:
+        calls = [teardown_call(load_transcript(p), llm_fn=llm_fn, playbook_text=playbook_text) for p in paths]
     dim_avg = {
         k: round(sum(c["scores"][k] for c in calls) / len(calls), 1)
         for k in RUBRIC_KEYS
@@ -341,7 +374,7 @@ def _parse_buyer_turn(raw):
             return {
                 "reply": str(d["reply"]).strip(),
                 "status": str(d.get("status", "continue")).strip(),
-                "price_agreed": int(d.get("price_agreed") or 0),
+                "price_agreed": _parse_int_money(d.get("price_agreed")),
                 "internal_thought": str(d.get("internal_thought", "")).strip(),
             }
     except ValueError:
@@ -413,14 +446,22 @@ def run_sparring_call(playbook_name, playbook_text, persona, max_turns=8, seller
     }
 
 
-def run_arena(playbooks, personas, max_turns=8, seller_llm=None, buyer_llm=None, judge_llm=None):
+def run_arena(playbooks, personas, max_turns=8, seller_llm=None, buyer_llm=None, judge_llm=None, max_workers=None):
     """Benchmark multiple markdown playbooks on identical realistic buyer personas."""
+    workers = max_workers if max_workers is not None else (4 if seller_llm is None and len(personas) > 1 else 1)
     results = []
     for name, text in playbooks:
-        calls = [
-            run_sparring_call(name, text, p, max_turns=max_turns, seller_llm=seller_llm, buyer_llm=buyer_llm, judge_llm=judge_llm)
-            for p in personas
-        ]
+        if workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(personas))) as pool:
+                calls = list(pool.map(
+                    lambda p: run_sparring_call(name, text, p, max_turns=max_turns, seller_llm=seller_llm, buyer_llm=buyer_llm, judge_llm=judge_llm),
+                    personas,
+                ))
+        else:
+            calls = [
+                run_sparring_call(name, text, p, max_turns=max_turns, seller_llm=seller_llm, buyer_llm=buyer_llm, judge_llm=judge_llm)
+                for p in personas
+            ]
         n = max(1, len(calls))
         avg_score = round(sum(c["grade"]["overall_score"] for c in calls) / n, 1)
         avg_regret = round(sum(c["grade"]["regret_risk"] for c in calls) / n, 2)

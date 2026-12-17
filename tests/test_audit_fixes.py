@@ -98,3 +98,95 @@ async def test_deposit_approval_succeeds_without_slack_and_rejects_non_positive(
                                           event_type="deposit", amount_cents=100000)
     done = await queue.approve_item(deps, dep.id, MANAGER_SLACK)
     assert done.status == "approved" and not deps.slack.scheduled
+
+
+def test_audit_null_speaker_email_case_deepseek_and_slack_clip(deps):
+    from set_sails.compaction.pipeline import transcript_text
+    from set_sails.db.models import ApprovalItem
+    from set_sails.integrations.llm_client import DEEPSEEK_DEFAULT_MODEL
+    from set_sails.integrations.slack_app import _preview, edit_modal
+    from set_sails.schemas.webhooks import FathomMeeting
+
+    assert DEEPSEEK_DEFAULT_MODEL == "deepseek-chat"
+
+    rep = deps.ws.roster.reps[0]
+    assert deps.ws.roster.rep_by(email=rep.email.upper()) is rep
+
+    m = FathomMeeting.model_validate({
+        "recording_id": 999,
+        "title": "Test",
+        "url": "https://fathom.video/calls/999",
+        "recorded_by": {"email": rep.email.upper()},
+        "transcript": [{"timestamp": "00:01", "speaker": None, "text": "Hello"}],
+    })
+    assert "?: Hello" in transcript_text(m)
+
+    long_item = ApprovalItem(
+        id="appr_1", idempotency_key="k", lead_id="lead_1", rep_slug=rep.slug,
+        action_type="send_email", approver_role="rep", summary="Long",
+        payload_json={"to": ["a@b.com"], "subject": "Hi", "body": "x" * 4500},
+    )
+    assert len(_preview(long_item)) <= 2950
+    modal = edit_modal(long_item)
+    assert len(modal["blocks"][-1]["element"]["initial_value"]) <= 3000
+
+
+async def test_audit_mcp_auth_close_replay_stale_approvals_and_clawback_bounds(deps):
+    import hashlib
+    import hmac
+    import time
+    from httpx import ASGITransport, AsyncClient
+    from set_sails.approvals import queue
+    from set_sails.db.models import ApprovalItem, CommissionPayout
+    from set_sails.integrations.close_client import verify_close_webhook
+    from set_sails.main import create_app
+    from set_sails.workflows import revenue
+
+    # 1. Close webhook timestamp freshness
+    secret, old_ts, body = "ab" * 32, str(int(time.time()) - 400), b"{}"
+    sig = hmac.new(bytes.fromhex(secret), old_ts.encode() + body, hashlib.sha256).hexdigest()
+    assert not verify_close_webhook(secret, old_ts, body, sig, tolerance_seconds=300)
+
+    # 2. Stale executing approval recovery
+    async with deps.sessions() as s:
+        s.add(ApprovalItem(
+            id="appr_stuck", idempotency_key="stuck_1", lead_id="lead_1",
+            rep_slug=deps.ws.roster.reps[0].slug, action_type="send_email",
+            approver_role="rep", summary="Stuck", status="executing", payload_json={},
+        ))
+        await s.commit()
+    recovered = await queue.recover_stale_approvals(deps)
+    assert recovered == 1
+    async with deps.sessions() as s:
+        row = await s.get(ApprovalItem, "appr_stuck")
+        assert row.status == "failed" and "Interrupted" in (row.error_message or "")
+
+    # 3. Clawback bounds & no clawback-of-clawback
+    async with deps.sessions() as s:
+        s.add(ApprovalItem(
+            id="appr_p1", idempotency_key="p1_key", lead_id="lead_1",
+            rep_slug=deps.ws.roster.reps[0].slug, action_type="log_closed_won",
+            approver_role="manager", summary="Closed won", status="approved", payload_json={},
+        ))
+        parent = CommissionPayout(
+            id="pay_1", approval_item_id="appr_p1", lead_id="lead_1",
+            rep_slug=deps.ws.roster.reps[0].slug, event_type="closed_won",
+            deal_amount_cents=100000, rate_percent=10.0, payout_cents=10000,
+            setter_payout_cents=0, payout_status="approved_for_payroll", rule_snapshot_json={},
+        )
+        s.add(parent)
+        await s.commit()
+    with pytest.raises(ValueError, match="exceed"):
+        await revenue.record_deal_event(
+            deps, rep_slug=None, event_type="clawback", amount_cents=200000, parent_payout_id="pay_1"
+        )
+
+    # 4. /mcp requires auth (503 when ADMIN_PASSWORD unset, 401 when set)
+    app = create_app(deps, run_scheduler=False)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_unset = await client.get("/mcp")
+            assert r_unset.status_code == 503
+            deps.settings.admin_password = "secret-password"
+            r_unauth = await client.get("/mcp")
+            assert r_unauth.status_code == 401

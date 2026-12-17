@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import time
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -16,9 +17,19 @@ BASE_URL = "https://api.close.com/api/v1"
 MEETING_LOOKBACK = timedelta(days=60)
 
 
-def verify_close_webhook(secret: str, timestamp: str, raw_body: bytes, sig_hash: str) -> bool:
+def verify_close_webhook(
+    secret: str, timestamp: str, raw_body: bytes, sig_hash: str,
+    tolerance_seconds: int | None = None,
+) -> bool:
     if not secret or not sig_hash:
         return False
+    if tolerance_seconds is not None:
+        try:
+            ts_int = int(timestamp)
+        except (TypeError, ValueError):
+            return False
+        if abs(time.time() - ts_int) > tolerance_seconds:
+            return False
     try:
         key = bytes.fromhex(secret)
     except ValueError:
@@ -94,7 +105,12 @@ class HttpCloseClient:
             if resp.status_code != 429 and resp.status_code < 500 or attempt == 3:
                 resp.raise_for_status()
                 return resp.json()
-            await asyncio.sleep(float(resp.headers.get("Retry-After", 2**attempt)))
+            raw_retry = resp.headers.get("Retry-After")
+            try:
+                delay = max(0.0, float(raw_retry)) if raw_retry is not None else float(2**attempt)
+            except ValueError:
+                delay = float(2**attempt)
+            await asyncio.sleep(delay)
         raise AssertionError("unreachable")
 
     async def get_lead(self, lead_id: str) -> dict:
